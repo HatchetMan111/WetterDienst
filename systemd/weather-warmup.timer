@@ -1,0 +1,10 @@
+[Unit]
+Description=stündliches Aufwärmen des Wetter-Caches
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=60min
+Unit=weather-warmup.service
+
+[Install]
+WantedBy=timers.target

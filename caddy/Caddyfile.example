@@ -1,0 +1,22 @@
+# Beispiel: nur aktivieren wenn WITH_CADDY=1 bzw. Caddy manuell installiert ist.
+# Datei nach /etc/caddy/Caddyfile kopieren und Domain anpassen.
+
+weather.lan {
+    # Eigene API
+    handle /weather/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /health {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /docs* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    # Native wetterdienst-REST-API unter /wd/*
+    handle_path /wd/* {
+        reverse_proxy 127.0.0.1:3000
+    }
+    handle {
+        respond "wetterdienst-LXC: /weather/*, /health, /docs, /wd/*" 200
+    }
+}

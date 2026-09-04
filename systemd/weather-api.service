@@ -1,0 +1,17 @@
+[Unit]
+Description=Eigene Wetter-API (FastAPI) auf Basis wetterdienst
+After=network-online.target wetterdienst-restapi.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wetterdienst
+WorkingDirectory=/opt/weather-api
+Environment=WEATHER_DATA_DIR=/var/lib/wetterdienst
+EnvironmentFile=-/opt/weather-api/.env
+ExecStart=/opt/wetterdienst-venv/bin/uvicorn weather_api:app --host 0.0.0.0 --port 8000 --workers 2
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

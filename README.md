@@ -1,0 +1,84 @@
+# WetterDienst – selbstgehosteter Wetterdienst fürs Homelab
+
+Selbstgehostete Wetter-Anwendung auf Basis von
+[earthobservations/wetterdienst](https://github.com/earthobservations/wetterdienst)
+(gepinnt: **0.136.0**): DWD-Messdaten, MOSMIX-Vorhersagen, Warnungen und
+historische Zeitreihen hinter einer stabilen eigenen REST-API – mit
+PLZ-Suche, DuckDB-Archiv und einfacher HTML-Auswertung. Läuft in einem
+Proxmox-LXC (Debian 13, unprivileged). Alle Wetterdaten bleiben auf deinem Server.
+
+## Was es kann
+
+- **Aktuell & Vorhersage**: nächste DWD-Station zum Standort, Stundenwerte, MOSMIX-Forecast
+- **Warnungen**: DWD-Warnungen (mit Fallback auf den offiziellen DWD-CAP-Feed)
+- **Historie & Archiv**: Tageshistorie je Station (bis ins 19. Jh., je nach Station) ins lokale DuckDB-Archiv laden
+- **PLZ-Suche**: beliebige deutsche PLZ eintragen → Ort wird geokodiert → nächste Stationen → Historie + Auswertung (multi-user-fähig, kein Account nötig)
+- **Auswertung**: Jahrestabelle (Temperaturmittel, Niederschlag, Heiß-/Sommer-/Frost-/Eistage) + Kurve, als HTML-Seite direkt im Container
+- **Zwei APIs**: eigene schlanke API (`:8000`) für Home Assistant/Grafana/Skripte + native wetterdienst-REST-API (`:3000`) parallel
+
+## Schnellstart (Proxmox-Host als root)
+
+```bash
+# 1) Variablen oben in create-lxc.sh prüfen (IP/Gateway/Storage/Bridge)
+bash create-lxc.sh
+# 2) Setup in den Container pushen + installieren
+bash push-and-setup.sh 120
+```
+
+Danach:
+
+- Archiv-Seite: `http://<CT-IP>:8000/archiv` (PLZ eintragen, Station wählen, Historie laden)
+- API-Docs: `http://<CT-IP>:8000/docs`
+- Native API: `http://<CT-IP>:3000/api/...`
+
+## API-Überblick (`:8000`)
+
+| Methode | Pfad | Beschreibung |
+|---|---|---|
+| `GET` | `/health` | Gesundheitscheck |
+| `GET` | `/weather/stations?lat&lon` | nächste DWD-Stationen |
+| `GET` | `/weather/current?lat&lon` | aktuellste Messwerte der nächsten Station |
+| `GET` | `/weather/forecast?lat&lon` | MOSMIX-Vorhersage |
+| `GET` | `/weather/history?station_id&start_date&end_date` | Historie (Tage/Stunden) |
+| `GET` | `/weather/warnings?lat&lon` | Wetterwarnungen |
+| `GET` | `/archive/lookup?plz=97980` | PLZ → Ort + nächste Stationen |
+| `GET` | `/archive/history?station_id&start_date&end_date` | Historie laden + archivieren |
+| `GET` | `/archive/stats?station_id` | Jahres-/Monats-Auswertung aus dem Archiv |
+| `GET` | `/archiv` | HTML-Auswertung (PLZ-Suche, Kurve, Tabelle) |
+
+Backfill per CLI (im LXC, RAM-schonend in Jahres-Chunks):
+
+```bash
+/opt/wetterdienst-venv/bin/python /opt/weather-api/backfill.py --station 05779 --start 1991-01-01
+```
+
+## Struktur
+
+```
+.
+├── create-lxc.sh / push-and-setup.sh / setup.sh  # LXC erstellen, deployen, installieren
+├── app/
+│   ├── weather_api.py        # eigene FastAPI (Wetter + Archiv + PLZ)
+│   ├── backfill.py           # CLI-Archivierung
+│   ├── requirements.txt
+│   └── static/archive.html   # HTML-Auswertung (Vanilla-JS, kein Framework)
+├── systemd/                  # Units: native API :3000, eigene API :8000, Cache-Warmup
+├── caddy/Caddyfile.example   # optionaler Reverse Proxy
+└── .env.example
+```
+
+## Ressourcen (Standard)
+
+CT 120 `wetterdienst`, Debian 13, unprivileged, 2 vCPU, 2048 MB RAM, 512 MB Swap,
+32 GB Disk, statische IP, Autostart. Details siehe `create-lxc.sh`.
+
+## Datenquellen & Hinweise
+
+- Mess-/Vorhersagedaten: Deutscher Wetterdienst (DWD Open Data via wetterdienst), Lizenzen je Provider beachten
+- PLZ-Geokodierung: Nominatim (OpenStreetMap), Ergebnis gecacht
+- Upstream-Hinweis: wetterdienst ist pre-1.0 – Version pinnen, Updates bewusst einspielen
+- Schweres Radar (wradlib/xradar) ist absichtlich default-aus, zuschaltbar via `WITH_RADAR_EXTRA=1`
+
+## Lizenz
+
+MIT

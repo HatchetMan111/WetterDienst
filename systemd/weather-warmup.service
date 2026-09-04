@@ -1,0 +1,10 @@
+[Unit]
+Description=Wetter-Cache aufwaermen (DuckDB Prefetch)
+After=weather-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=wetterdienst
+EnvironmentFile=-/opt/weather-api/.env
+ExecStart=/opt/wetterdienst-venv/bin/python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=20).read().decode()[:300])"

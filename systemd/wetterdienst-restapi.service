@@ -1,0 +1,15 @@
+[Unit]
+Description=wetterdienst native REST API (FastAPI/Uvicorn via CLI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wetterdienst
+Environment=WETTERDIENST_CACHE_DIR=/var/cache/wetterdienst
+ExecStart=/opt/wetterdienst-venv/bin/wetterdienst restapi --listen 0.0.0.0:3000
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

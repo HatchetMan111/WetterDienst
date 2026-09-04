@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wetter-Archiv – DWD-Station per PLZ</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;background:#f7f7f5;color:#222}
+.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}
+input,select,button{font-size:1rem;padding:8px;border-radius:8px;border:1px solid #bbb}
+button{cursor:pointer;background:#111;color:#fff;border-color:#111}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{border:1px solid #ddd;padding:4px 6px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+canvas{width:100%;height:280px;background:#fff;border:1px solid #ddd;border-radius:8px}
+.muted{color:#666;font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>Wetter-Archiv: nächste DWD-Station per PLZ</h1>
+<p class="muted">PLZ eintragen → Ort wird geokodiert → nächste Stationen vom DWD → volle Tageshistorie ins DuckDB-Archiv laden → Jahresauswertung anzeigen. Mehrere User können nacheinander verschiedene PLZ abfragen; Archiv wächst pro Station.</p>
+
+<div class="card">
+  <label>PLZ <input id="plz" value="97980" maxlength="5" size="6"></label>
+  <button onclick="lookup()">Station suchen</button>
+  <span id="geo" class="muted"></span>
+  <div style="margin-top:8px">
+    <label>Station <select id="station"></select></label>
+    <label>von <input id="from" value="1991-01-01" size="10"></label>
+    <label>bis <input id="to" value="" size="10" placeholder="YYYY-MM-DD"></label>
+    <button onclick="loadHistory()">Historie laden + archivieren</button>
+    <button onclick="loadStats()">Nur Auswertung</button>
+  </div>
+  <div id="msg" class="muted"></div>
+</div>
+
+<div class="card">
+  <h2>Jahresmittel Temperatur</h2>
+  <canvas id="chart" width="900" height="280"></canvas>
+</div>
+
+<div class="card">
+  <h2>Jahrestabelle</h2>
+  <div style="overflow:auto"><table id="tbl"><thead><tr>
+    <th>Jahr</th><th>Tmittel °C</th><th>TmaxM °C</th><th>TminM °C</th><th>TmaxAbs</th><th>TminAbs</th>
+    <th>Nieder mm</th><th>Heiß≥30</th><th>Sommer≥25</th><th>Frost</th><th>Eis</th><th>Tage</th>
+  </tr></thead><tbody></tbody></table></div>
+</div>
+
+<script>
+async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json();}
+async function lookup(){
+  const plz=document.getElementById('plz').value.trim();
+  msg('suche '+plz+' …');
+  try{
+    const d=await j('/archive/lookup?plz='+encodeURIComponent(plz));
+    document.getElementById('geo').textContent=d.geo.display_name||(d.geo.lat+','+d.geo.lon);
+    const sel=document.getElementById('station');sel.innerHTML='';
+    d.stations.forEach((s,i)=>{
+      const o=document.createElement('option');
+      o.value=s.station_id;o.textContent=(s.station_id+' – '+s.name+' ('+s.state+')');
+      if(i===0)o.selected=true;sel.appendChild(o);
+    });
+    msg(d.stations.length+' Stationen gefunden.');
+  }catch(e){msg('Fehler: '+e.message);}
+}
+async function loadHistory(){
+  const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
+  const from=document.getElementById('from').value||'1991-01-01';
+  const to=document.getElementById('to').value||new Date().toISOString().slice(0,10);
+  msg('lade '+sid+' '+from+'…'+to+' (jahrweise, kann dauern) …');
+  try{
+    // in 10-Jahres-Fenstern laden, damit der LXC (2GB) nicht überläuft
+    let y0=parseInt(from.slice(0,4)),y1=parseInt(to.slice(0,4));
+    for(let y=y0;y<=y1;y+=10){
+      const s=Math.max(from,y+'-01-01'),e=Math.min(to,(Math.min(y+9,y1))+'-12-31');
+      msg('Fenster '+s+'…'+e+' …');
+      await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
+    }
+    await loadStats();
+  }catch(e){msg('Fehler: '+e.message);}
+}
+async function loadStats(){
+  const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
+  try{
+    const d=await j('/archive/stats?station_id='+encodeURIComponent(sid));
+    msg('Archiv: '+d.archived_rows+' Zeilen, '+d.archived_from+'…'+d.archived_to);
+    const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
+    d.yearly.forEach(y=>{
+      const tr=document.createElement('tr');
+      [y.year,f(y.t_mean),f(y.t_max_mean),f(y.t_min_mean),f(y.t_max_abs),f(y.t_min_abs),
+       Math.round(y.precip_sum||0),y.hot_days,y.summer_days,y.frost_days,y.ice_days,y.days
+      ].forEach(v=>{const td=document.createElement('td');td.textContent=v??'';tr.appendChild(td);});
+      tb.appendChild(tr);
+    });
+    draw(d.yearly);
+  }catch(e){msg('Fehler: '+e.message);}
+}
+function f(v){return v==null?'':Number(v).toFixed(1);}
+function msg(t){document.getElementById('msg').textContent=t;}
+function draw(yearly){
+  const c=document.getElementById('chart'),x=c.getContext('2d');
+  x.clearRect(0,0,c.width,c.height);
+  const vals=yearly.filter(y=>y.t_mean!=null);
+  if(!vals.length){x.fillText('noch keine Daten – erst Historie laden',20,40);return;}
+  const min=Math.min(...vals.map(y=>y.t_mean))-1,max=Math.max(...vals.map(y=>y.t_mean))+1;
+  const px=i=>20+i*(c.width-40)/Math.max(1,vals.length-1);
+  const py=v=>c.height-20-(v-min)/(max-min)*(c.height-40);
+  x.strokeStyle='#111';x.beginPath();
+  vals.forEach((y,i)=>{i?x.lineTo(px(i),py(y.t_mean)):x.moveTo(px(i),py(y.t_mean));});
+  x.stroke();
+  x.fillStyle='#111';
+  vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-5);});
+  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',24,16);
+}
+lookup();
+</script>
+</body>
+</html>
