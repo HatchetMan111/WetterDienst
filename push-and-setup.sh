@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Helper: Artefakte aus diesem Verzeichnis in den LXC pushen + Setup starten.
 # Aufruf auf dem Proxmox-Host: ./push-and-setup.sh [CTID]
+# Env wird an setup.sh weitergereicht, z.B.:
+#   WETTERDIENST_VERSION=0.137.0 WITH_CADDY=1 WITH_RADAR_EXTRA=0 ./push-and-setup.sh 120
 set -euo pipefail
 CTID="${1:-120}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -18,5 +20,10 @@ pct push "$CTID" "$DIR/systemd/weather-warmup.timer" /etc/systemd/system/weather
 if [[ -f "$DIR/.env" ]]; then
   pct push "$CTID" "$DIR/.env" /opt/weather-api/.env
 fi
-pct exec "$CTID" -- bash /root/setup.sh
+pct exec "$CTID" -- env \
+  "WETTERDIENST_VERSION=${WETTERDIENST_VERSION:-0.136.0}" \
+  "APP_PORT=${APP_PORT:-8000}" \
+  "WITH_CADDY=${WITH_CADDY:-0}" \
+  "WITH_RADAR_EXTRA=${WITH_RADAR_EXTRA:-0}" \
+  bash /root/setup.sh
 echo "Fertig. Test: curl http://<CT-IP>:8000/health && curl http://<CT-IP>:3000/api/stations?provider=dwd"

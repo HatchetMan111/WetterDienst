@@ -16,7 +16,21 @@ Proxmox-LXC (Debian 13, unprivileged). Alle Wetterdaten bleiben auf deinem Serve
 - **Auswertung**: Jahrestabelle (Temperaturmittel, Niederschlag, Heiß-/Sommer-/Frost-/Eistage) + Kurve, als HTML-Seite direkt im Container
 - **Zwei APIs**: eigene schlanke API (`:8000`) für Home Assistant/Grafana/Skripte + native wetterdienst-REST-API (`:3000`) parallel
 
-## Schnellstart (Proxmox-Host als root)
+## Schnellstart: Einzeiler (Proxmox-Host als root)
+
+```bash
+bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
+```
+
+Mit eigenen Werten / bestehenden Container aktualisieren:
+
+```bash
+curl -fsSL https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh -o /tmp/wd-install.sh
+CTID=121 IPV4=192.168.1.121/24 GW=192.168.1.1 bash /tmp/wd-install.sh
+bash /tmp/wd-install.sh --update 120
+```
+
+## Manuell (Proxmox-Host als root)
 
 ```bash
 # 1) Variablen oben in create-lxc.sh prüfen (IP/Gateway/Storage/Bridge)

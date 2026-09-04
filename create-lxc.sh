@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
 # Proxmox Host: LXC "wetterdienst" erstellen
 # Auf dem Proxmox-Host als root ausführen, NICHT im Container.
+# Alle Werte per Env überschreibbar, z.B.: CTID=121 IPV4=192.168.1.121/24 bash create-lxc.sh
 set -euo pipefail
 
-# ---------- Konfiguration (anpassen) ----------
-CTID=120
-HOSTNAME="wetterdienst"
-TEMPLATE="local:vztmpl/debian-13-standard_13.0-1_amd64.tar.zst"
-STORAGE="local-lvm"          # z.B. local-lvm oder local-zfs
-DISK_SIZE="32G"
-CORES=2
-MEMORY=2048                  # MB
-SWAP=512                     # MB
-BRIDGE="vmbr0"
-IPV4="192.168.1.120/24"      # statisch anpassen
-GW="192.168.1.1"
-DNS="192.168.1.1 1.1.1.1"
-UNPRIVILEGED=1               # 1 = unprivileged (empfohlen)
-AUTOSTART=1                  # 1 = Start beim Boot
-SSH_PUBKEY="${HOME}/.ssh/id_rsa.pub"  # optional, "" lassen zum Überspringen
+# ---------- Konfiguration (anpassen oder per Env setzen) ----------
+CTID="${CTID:-120}"
+HOSTNAME="${HOSTNAME:-wetterdienst}"
+TEMPLATE="${TEMPLATE:-}"                 # leer = automatisch neuestes debian-13-standard
+STORAGE="${STORAGE:-local-lvm}"          # z.B. local-lvm oder local-zfs
+DISK_SIZE="${DISK_SIZE:-32G}"
+CORES="${CORES:-2}"
+MEMORY="${MEMORY:-2048}"                 # MB
+SWAP="${SWAP:-512}"                      # MB
+BRIDGE="${BRIDGE:-vmbr0}"
+IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
+GW="${GW:-192.168.1.1}"
+DNS="${DNS:-192.168.1.1 1.1.1.1}"
+UNPRIVILEGED="${UNPRIVILEGED:-1}"        # 1 = unprivileged (empfohlen)
+AUTOSTART="${AUTOSTART:-1}"              # 1 = Start beim Boot
+SSH_PUBKEY="${SSH_PUBKEY:-${HOME}/.ssh/id_rsa.pub}"  # optional, "" lassen zum Überspringen
 # ----------------------------------------------
 
 if pct status "$CTID" &>/dev/null; then
@@ -27,13 +28,27 @@ if pct status "$CTID" &>/dev/null; then
   exit 1
 fi
 
-# Template ggf. aktualisieren
+# Template auflösen: neuestes debian-13-standard aus den verfügbaren Templates
 pveam update >/dev/null 2>&1 || true
-if ! pveam list local | grep -q "debian-13-standard"; then
-  echo "Lade Debian-13-Template ..."
-  pveam download local debian-13-standard_13.0-1_amd64.tar.zst || \
-  pveam download local debian-13-standard_13.1-2_amd64.tar.zst
-  # Falls Version abweicht, TEMPLATE-Variable anpassen und erneut starten
+if [[ -z "$TEMPLATE" ]]; then
+  TEMPLATE="$(pveam available --section system 2>/dev/null \
+    | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1)"
+  if [[ -z "$TEMPLATE" ]]; then
+    # Fallback: bereits heruntergeladene Templates prüfen
+    TEMPLATE="$(pveam list local 2>/dev/null \
+      | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1)"
+  fi
+  if [[ -z "$TEMPLATE" ]]; then
+    echo "FEHLER: kein debian-13-standard Template gefunden." >&2
+    exit 1
+  fi
+  TEMPLATE="local:vztmpl/${TEMPLATE}"
+fi
+TEMPLATE_FILE="${TEMPLATE##*:}"
+
+if ! pveam list local 2>/dev/null | grep -q "$TEMPLATE_FILE"; then
+  echo "Lade Template $TEMPLATE_FILE ..."
+  pveam download local "$TEMPLATE_FILE"
 fi
 
 echo "Erstelle CT $CTID ($HOSTNAME) ..."

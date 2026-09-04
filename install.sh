@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+###############################################################################
+# WetterDienst – Einzeiler-Installer im Community-Script-Stil
+#
+# Auf dem Proxmox-Host als root ausführen. Erstellt den LXC, spielt die
+# Wetter-Anwendung ein (wetterdienst + eigene REST-API + PLZ-Archiv) und
+# startet alles per systemd. Idempotent: vorhandenen Container per
+# --update nur aktualisieren statt neu erstellen.
+#
+# Neuinstallation (Standardwerte: CT 120, 192.168.1.120/24):
+#   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
+#
+# Mit eigenen Werten:
+#   curl -fsSL https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh -o /tmp/wd-install.sh
+#   CTID=121 IPV4=192.168.1.121/24 GW=192.168.1.1 STORAGE=local-lvm bash /tmp/wd-install.sh
+#
+# Bestehenden Container aktualisieren (App-Dateien neu einspielen + Restart):
+#   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)" -- --update 120
+#
+# Alle Variablen (CTID, HOSTNAME, STORAGE, DISK_SIZE, CORES, MEMORY, SWAP,
+# BRIDGE, IPV4, GW, DNS, UNPRIVILEGED, AUTOSTART, SSH_PUBKEY,
+# WETTERDIENST_VERSION, APP_PORT, WITH_CADDY, WITH_RADAR_EXTRA) per Env setzbar.
+###############################################################################
+set -euo pipefail
+
+# ---------- Konfiguration (Defaults, per Env überschreibbar) ----------
+CTID="${CTID:-120}"
+REPO="${REPO:-HatchetMan111/WetterDienst}"
+BRANCH="${BRANCH:-main}"
+SRC_DIR="${SRC_DIR:-/tmp/wetterdienst-src}"
+# ----------------------------------------------------------------------
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
+info() { echo -e "${CYAN}[INFO]${NC} $*"; }
+ok()   { echo -e "${GREEN}[OK]${NC} $*"; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
+fail() { echo -e "${RED}[FEHLER]${NC} $*" >&2; exit 1; }
+
+MODE="install"
+if [[ "${1:-}" == "--update" ]]; then
+  MODE="update"
+  if [[ -n "${2:-}" ]]; then CTID="$2"; fi
+elif [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  sed -n '2,/^####*$/p' "$0" | sed 's/^# \?//'
+  exit 0
+fi
+
+[[ $EUID -eq 0 ]] || fail "Bitte als root auf dem Proxmox-Host ausführen."
+command -v pct >/dev/null 2>&1 || fail "'pct' nicht gefunden – kein Proxmox-Host?"
+if command -v wget >/dev/null 2>&1; then
+  DL="wget -qO"
+elif command -v curl >/dev/null 2>&1; then
+  DL="curl -fsSL -o"
+else
+  fail "Weder wget noch curl gefunden."
+fi
+
+echo -e "${GREEN}"
+cat <<'LOGO'
+ __        __    _   _           ____  _                _
+ \ \      / /__| |_| |_ ___ _ _|  _ \(_) ___ _ __  ___| |_
+  \ \ /\ / / _ \ __| __/ _ \ '__| | | | |/ _ \ '_ \/ __| __|
+   \ V  V /  __/ |_| ||  __/ |  | |_| | |  __/ | | \__ \ |_
+    \_/\_/ \___|\__|\__\___|_|  |____/|_|\___|_| |_|___/\__|
+LOGO
+echo -e "${NC}"
+
+fetch_sources() {
+  info "Lade Quellen ($REPO@$BRANCH) nach $SRC_DIR ..."
+  rm -rf "$SRC_DIR" && mkdir -p "$SRC_DIR"
+  $DL "$SRC_DIR/repo.tar.gz" "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" \
+    || fail "Download fehlgeschlagen (Netzwerk/GitHub erreichbar?)"
+  tar -xzf "$SRC_DIR/repo.tar.gz" -C "$SRC_DIR" --strip-components=1
+  [[ -f "$SRC_DIR/setup.sh" && -f "$SRC_DIR/create-lxc.sh" ]] \
+    || fail "Archiv unvollständig (setup.sh/create-lxc.sh fehlt)."
+  ok "Quellen bereit."
+}
+
+container_ip() {
+  pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}' || true
+}
+
+print_summary() {
+  local ip
+  ip="$(container_ip)"
+  if [[ -z "$ip" ]]; then ip="<CT-IP>"; fi
+  echo ""
+  ok "WetterDienst läuft auf CT $CTID"
+  echo "  Archiv-Seite : http://$ip:8000/archiv  (PLZ eintragen, Station wählen, Historie laden)"
+  echo "  API-Docs     : http://$ip:8000/docs"
+  echo "  Native API   : http://$ip:3000/api/..."
+  echo "  Logs         : pct exec $CTID -- journalctl -u weather-api -f"
+}
+
+if [[ "$MODE" == "update" ]]; then
+  pct status "$CTID" >/dev/null 2>&1 || fail "CT $CTID existiert nicht – erst normal installieren."
+  info "Update-Modus: CT $CTID wird aktualisiert (kein Neuaufbau)."
+  fetch_sources
+  export CTID  # push-and-setup.sh übernimmt den Rest (Dateien pushen + setup.sh mit Env)
+  bash "$SRC_DIR/push-and-setup.sh" "$CTID"
+  print_summary
+  exit 0
+fi
+
+# --- Neuinstallation ---
+if pct status "$CTID" &>/dev/null; then
+  fail "CT $CTID existiert bereits. Update? → $0 --update $CTID (bzw. andere CTID per Env setzen)."
+fi
+
+fetch_sources
+info "Erstelle Container CT $CTID ..."
+export CTID  # create-lxc.sh liest alle Werte per Env (HOSTNAME, IPV4, STORAGE, ...)
+bash "$SRC_DIR/create-lxc.sh"
+info "Spiele Anwendung ein ..."
+bash "$SRC_DIR/push-and-setup.sh" "$CTID"
+print_summary
