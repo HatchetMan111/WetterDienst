@@ -104,9 +104,8 @@ validate_config() {
   info "Konfiguration: CT $CTID ($HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · $IPV4 via $BRIDGE · GW $GW"
   [[ "$CTID" =~ ^[0-9]+$ ]] || fail "CTID muss numerisch sein (aktuell: $CTID)."
   [[ "$IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || fail "IPV4 muss CIDR-Format haben, z.B. 192.168.1.120/24 (aktuell: $IPV4)."
-  pvesm status 2>/dev/null | awk 'NR>1{print $1}' | grep -qx "$STORAGE" \
-    || fail "Storage '$STORAGE' nicht gefunden – 'pvesm status' prüfen."
   [[ -d "/sys/class/net/$BRIDGE" ]] || fail "Bridge '$BRIDGE' existiert nicht auf diesem Host."
+  # Storage wird in create-lxc.sh inhaltsbewusst geprüft/gewählt (rootdir-fähig).
   ok "Konfiguration plausibel."
 }
 

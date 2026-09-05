@@ -18,7 +18,8 @@ IPV4_WAS_DEFAULT=0; [[ -n "${IPV4:-}" ]] || IPV4_WAS_DEFAULT=1
 IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
 HOSTNAME="${HOSTNAME:-wetterdienst}"
 TEMPLATE="${TEMPLATE:-}"                 # leer = automatisch neuestes debian-13-standard
-STORAGE="${STORAGE:-local-lvm}"          # z.B. local-lvm oder local-zfs
+STORAGE_WAS_DEFAULT=0; [[ -n "${STORAGE:-}" ]] || STORAGE_WAS_DEFAULT=1
+STORAGE="${STORAGE:-local-lvm}"          # Default; falls unbrauchbar -> erstes aktives rootdir-Storage
 DISK_SIZE="${DISK_SIZE:-32G}"
 CORES="${CORES:-2}"
 MEMORY="${MEMORY:-2048}"                 # MB
@@ -83,13 +84,36 @@ if ! pveam list local 2>/dev/null | grep -q "$TEMPLATE_FILE"; then
   pveam download local "$TEMPLATE_FILE"
 fi
 
-echo "Erstelle CT $CTID ($HOSTNAME) ..."
+# Storage auflösen: Default ist nur ein Vorschlag – genommen wird das erste
+# AKTIVE Storage mit rootdir-Content (Container-Disks). Auf vielen Hosts ist
+# das 'local' (dir), nicht 'local-lvm' (lvmthin ohne Thin-Pool schlägt fehl:
+# "no such logical volume"). Explizit gesetztes STORAGE wird nie umgebogen.
+rootdir_storages() {
+  pvesm status --content rootdir 2>/dev/null | awk 'NR>1 && $3=="active" {print $1}' || true
+}
+if [[ "$STORAGE_WAS_DEFAULT" == "1" ]] && ! rootdir_storages | grep -qx "$STORAGE"; then
+  # Default unbrauchbar -> erstes aktives rootdir-Storage nehmen
+  AUTO_STORAGE="$(rootdir_storages | head -1)"
+  if [[ -n "$AUTO_STORAGE" ]]; then
+    echo "Hinweis: nehme Storage '$AUTO_STORAGE' statt Default '$STORAGE' (per STORAGE-Env überschreibbar)."
+    STORAGE="$AUTO_STORAGE"
+  fi
+fi
+if ! rootdir_storages | grep -qx "$STORAGE"; then
+  echo "FEHLER: Storage '$STORAGE' existiert nicht oder kann keine Container-Disks halten." >&2
+  echo "Verfügbar (rootdir-fähig): $(rootdir_storages | tr '\n' ' ')" >&2
+  echo "Per Env setzen, z.B.: STORAGE=local bash create-lxc.sh" >&2
+  exit 1
+fi
+ROOTFS_SIZE="${DISK_SIZE%G}"  # numerisch in GB – gilt für lvmthin, zfs und dir
+
+echo "Erstelle CT $CTID ($HOSTNAME) auf $STORAGE ..."
 pct create "$CTID" "$TEMPLATE" \
   --hostname "$HOSTNAME" \
   --cores "$CORES" \
   --memory "$MEMORY" \
   --swap "$SWAP" \
-  --rootfs "${STORAGE}:${DISK_SIZE}" \
+  --rootfs "${STORAGE}:${ROOTFS_SIZE}" \
   --net0 "name=eth0,bridge=${BRIDGE},ip=${IPV4},gw=${GW},ip6=auto" \
   --nameserver "${DNS}" \
   --searchdomain "lan" \
