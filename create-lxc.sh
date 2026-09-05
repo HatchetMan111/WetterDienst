@@ -5,8 +5,14 @@
 set -euo pipefail
 
 # ---------- Konfiguration (anpassen oder per Env setzen) ----------
-# Erkennung, ob der Wert explizit gesetzt wurde (für Auto-ID-Auswahl relevant)
-CTID_WAS_DEFAULT=0; [[ -n "${CTID:-}" ]] || CTID_WAS_DEFAULT=1
+# Erkennung, ob der Wert explizit gesetzt wurde (für Auto-ID-Auswahl relevant).
+# install.sh übergibt das vorab bestimmte CTID_EXPLICIT (0/1); direkter Aufruf
+# erkennt es an gesetzten/unsetzten Variablen.
+if [[ -n "${CTID_EXPLICIT:-}" ]]; then
+  if [[ "$CTID_EXPLICIT" == "1" ]]; then CTID_WAS_DEFAULT=0; else CTID_WAS_DEFAULT=1; fi
+else
+  CTID_WAS_DEFAULT=0; [[ -n "${CTID:-}" ]] || CTID_WAS_DEFAULT=1
+fi
 CTID="${CTID:-120}"
 IPV4_WAS_DEFAULT=0; [[ -n "${IPV4:-}" ]] || IPV4_WAS_DEFAULT=1
 IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
@@ -57,18 +63,18 @@ fi
 # Template auflösen: neuestes debian-13-standard aus den verfügbaren Templates
 pveam update >/dev/null 2>&1 || true
 if [[ -z "$TEMPLATE" ]]; then
-  TEMPLATE="$(pveam available --section system 2>/dev/null \
-    | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1)"
-  if [[ -z "$TEMPLATE" ]]; then
+  CANDIDATE="$(pveam available --section system 2>/dev/null | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1 || true)"
+  if [[ -z "$CANDIDATE" ]]; then
     # Fallback: bereits heruntergeladene Templates prüfen
-    TEMPLATE="$(pveam list local 2>/dev/null \
-      | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1)"
+    CANDIDATE="$(pveam list local 2>/dev/null | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1 || true)"
   fi
-  if [[ -z "$TEMPLATE" ]]; then
+  if [[ -z "$CANDIDATE" ]]; then
     echo "FEHLER: kein debian-13-standard Template gefunden." >&2
+    echo "Entweder 'pveam update && pveam available --section system | grep debian' prüfen" >&2
+    echo "oder per Env setzen: TEMPLATE=local:vztmpl/debian-13-standard_13.x-x_amd64.tar.zst" >&2
     exit 1
   fi
-  TEMPLATE="local:vztmpl/${TEMPLATE}"
+  TEMPLATE="local:vztmpl/${CANDIDATE}"
 fi
 TEMPLATE_FILE="${TEMPLATE##*:}"
 

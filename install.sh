@@ -25,7 +25,26 @@
 set -euo pipefail
 
 # ---------- Konfiguration (Defaults, per Env überschreibbar) ----------
+# CTID_EXPLICIT merkt, ob die ID bewusst gewählt wurde (kein Auto-Ausweichen).
+# Die übrigen Werte werden hier nur für Anzeige/Validierung defaultet und
+# NICHT exportiert – create-lxc.sh defaultet selbst (Erkennung explizit/default
+# läuft dort über die originale Umgebung).
+CTID_EXPLICIT=0
+if [[ -n "${CTID:-}" ]]; then CTID_EXPLICIT=1; fi
 CTID="${CTID:-120}"
+HOSTNAME="${HOSTNAME:-wetterdienst}"
+STORAGE="${STORAGE:-local-lvm}"
+DISK_SIZE="${DISK_SIZE:-32G}"
+CORES="${CORES:-2}"
+MEMORY="${MEMORY:-2048}"
+SWAP="${SWAP:-512}"
+BRIDGE="${BRIDGE:-vmbr0}"
+IPV4="${IPV4:-192.168.1.120/24}"
+GW="${GW:-192.168.1.1}"
+DNS="${DNS:-192.168.1.1 1.1.1.1}"
+UNPRIVILEGED="${UNPRIVILEGED:-1}"
+AUTOSTART="${AUTOSTART:-1}"
+SSH_PUBKEY="${SSH_PUBKEY:-${HOME:-/root}/.ssh/id_rsa.pub}"
 REPO="${REPO:-HatchetMan111/WetterDienst}"
 BRANCH="${BRANCH:-main}"
 SRC_DIR="${SRC_DIR:-/tmp/wetterdienst-src}"
@@ -40,7 +59,7 @@ fail() { echo -e "${RED}[FEHLER]${NC} $*" >&2; exit 1; }
 MODE="install"
 if [[ "${1:-}" == "--update" ]]; then
   MODE="update"
-  if [[ -n "${2:-}" ]]; then CTID="$2"; fi
+  if [[ -n "${2:-}" ]]; then CTID="$2"; CTID_EXPLICIT=1; fi
 elif [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   sed -n '2,/^####*$/p' "$0" | sed 's/^# \?//'
   exit 0
@@ -118,7 +137,7 @@ validate_config
 
 fetch_sources
 info "Erstelle Container ..."
-export CTID  # create-lxc.sh liest alle Werte per Env (HOSTNAME, IPV4, STORAGE, ...)
+export CTID CTID_EXPLICIT  # create-lxc.sh liest alle Werte per Env (HOSTNAME, IPV4, STORAGE, ...)
 export CHOSEN_CTID_FILE="$SRC_DIR/chosen_ctid"
 bash "$SRC_DIR/create-lxc.sh"
 if [[ -f "$CHOSEN_CTID_FILE" ]]; then
