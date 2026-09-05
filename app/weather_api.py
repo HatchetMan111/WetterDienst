@@ -12,6 +12,13 @@ hinter stabilen Endpunkten fuer Home Assistant, Grafana, Skripte:
   GET /weather/warnings?lat=49.49&lon=9.77
   GET /weather/radar?lat=49.49&lon=9.77   (Metadaten + DWD-Quellen, kein Bildproxy)
 
+  Archiv (Tageshistorie im lokalen DuckDB-Archiv, PLZ-Suche, Auswertung):
+
+  GET /archive/lookup?plz=97980
+  GET /archive/history?station_id=05779&start_date=1991-01-01&end_date=2000-12-31
+  GET /archive/stats?station_id=05779   (Jahreswerte, Klimanormal 1991-2020, Heizgradtage)
+  GET /archiv   (HTML-Seite: PLZ-Suche, Aktuell, Historie, Auswertung)
+
 Native wetterdienst-REST-API bleibt parallel auf :3000 verfuegbar
 (`wetterdienst restapi --listen 0.0.0.0:3000`).
 
@@ -74,7 +81,11 @@ def _db() -> duckdb.DuckDBPyConnection:
     return con
 
 
-def _cache_get(table: str, key: str) -> Any | None:
+def _cache_get(table: str, key: str, ttl_min: int | None = None) -> Any | None:
+    """Cache lesen. ttl_min=None -> globaler CACHE_TTL_MIN (15 Min, z.B. Messwerte).
+    Längerlebige Inhalte (z.B. PLZ-Geometrie) übergeben eigenen TTL."""
+    if ttl_min is None:
+        ttl_min = CACHE_TTL_MIN
     try:
         con = _db()
         row = con.execute(
@@ -89,7 +100,7 @@ def _cache_get(table: str, key: str) -> Any | None:
         age = dt.datetime.now(dt.timezone.utc) - fetched_at.replace(
             tzinfo=dt.timezone.utc
         ) if fetched_at.tzinfo is None else dt.datetime.now(dt.timezone.utc) - fetched_at
-        if age > dt.timedelta(minutes=CACHE_TTL_MIN):
+        if age > dt.timedelta(minutes=ttl_min):
             return None
         import json
 
@@ -108,6 +119,14 @@ def _cache_put(table: str, key: str, payload: Any) -> None:
             f"INSERT OR REPLACE INTO {table}(key, fetched_at, payload) VALUES (?,?,?)",
             [key, dt.datetime.now(dt.timezone.utc), json.dumps(payload, default=str)],
         )
+        # Haushaltsführung: Einträge älter als 7 Tage entsorgen (DuckDB schlank halten)
+        try:
+            con.execute(
+                f"DELETE FROM {table} WHERE fetched_at < ?",
+                [dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)],
+            )
+        except Exception:
+            pass
         con.close()
     except Exception as exc:
         log.warning("cache put failed: %s", exc)
@@ -208,6 +227,10 @@ def root() -> dict:
             "/weather/history?station_id&start_date&end_date",
             "/weather/warnings?lat&lon",
             "/weather/radar?lat&lon",
+            "/archive/lookup?plz",
+            "/archive/history?station_id&start_date&end_date",
+            "/archive/stats?station_id",
+            "/archiv",
         ],
         "native_wetterdienst_restapi": "http://<host>:3000/api (siehe wetterdienst-Doku)",
         "docs": "/docs",
@@ -248,7 +271,8 @@ def current(
         if not sid:
             raise HTTPException(502, f"Stations-ID fehlt: {near[0]}")
         values = _observation_values(sid)
-        payload = {"station": near[0], "station_id": sid, "values": values[-10:]}
+        # letzte ~60 Zeilen = ca. 6 Stundenwerte x ~10 Parameter (für Stundenleiste)
+        payload = {"station": near[0], "station_id": sid, "values": values[-60:]}
     except HTTPException:
         raise
     except Exception as exc:
@@ -294,9 +318,8 @@ def history(
     try:
         from wetterdienst.provider.dwd.observation import DwdObservationRequest
 
-        dataset = "climate_summary" if resolution == "daily" else "climate_summary"
         req = DwdObservationRequest(
-            parameters=[(resolution, dataset)],
+            parameters=[(resolution, "climate_summary")],
             start_date=start_date,
             end_date=end_date,
         ).filter_by_station_id(station_id=(station_id,))
@@ -359,12 +382,14 @@ def warnings(
 
 # ------------------------------------------------- PLZ -> Ort -> Station
 def _geocode_plz(plz: str) -> dict:
-    """PLZ (DE) -> lat/lon via Nominatim, mit DuckDB-Cache (30 Tage)."""
+    """PLZ (DE) -> lat/lon via Nominatim, mit DuckDB-Cache (30 Tage).
+
+    Langer TTL schont die Nominatim-Fair-Use-Policy (max ~1 Req/s):
+    PLZ-Geometrien ändern sich praktisch nie."""
     plz = plz.strip()
     if not plz or len(plz) < 4:
         raise HTTPException(400, "ungueltige PLZ")
     key = plz
-    # langer Cache: PLZ-Geometrie aendert sich praktisch nie
     try:
         con = _db()
         row = con.execute(
@@ -372,9 +397,16 @@ def _geocode_plz(plz: str) -> dict:
         ).fetchone()
         con.close()
         if row:
-            import json
+            import json as _json
+            import datetime as _dt
 
-            return json.loads(row[1]) if isinstance(row[1], str) else row[1]
+            fetched_at = row[0]
+            if isinstance(fetched_at, str):
+                fetched_at = _dt.datetime.fromisoformat(fetched_at)
+            now = _dt.datetime.now(_dt.timezone.utc)
+            age = now - (fetched_at.replace(tzinfo=_dt.timezone.utc) if fetched_at.tzinfo is None else fetched_at)
+            if age < _dt.timedelta(days=30):
+                return _json.loads(row[1]) if isinstance(row[1], str) else row[1]
     except Exception:
         pass
     import httpx, json
@@ -438,11 +470,11 @@ def _fetch_daily(station_id: str, start: str, end: str) -> list[dict]:
 
 
 def _archive_upsert(station_id: str, rows: list[dict]) -> int:
-    """Messwert-Zeilen ins DuckDB-Archiv schreiben (idempotent)."""
-    if not rows:
-        return 0
-    con = _db()
-    n = 0
+    """Messwert-Zeilen ins DuckDB-Archiv schreiben (idempotent).
+
+    Eine Transaktion + executemany statt Einzel-INSERTs: Vollhistorie
+    (100k+ Zeilen) läuft damit in Sekunden statt Minuten."""
+    batch: list[tuple] = []
     for r in rows:
         try:
             date = str(r.get("date", ""))[:10]
@@ -451,16 +483,31 @@ def _archive_upsert(station_id: str, rows: list[dict]) -> int:
             q = r.get("quality")
             if not date or not param or val is None:
                 continue
-            con.execute(
-                """INSERT OR REPLACE INTO dwd_daily(station_id, date, parameter, value, quality)
-                   VALUES (?,?,?,?,?)""",
-                [station_id, date, param, float(val), float(q) if q is not None else None],
+            batch.append(
+                (station_id, date, param, float(val), float(q) if q is not None else None)
             )
-            n += 1
         except Exception:
             continue
-    con.close()
-    return n
+    if not batch:
+        return 0
+    con = _db()
+    try:
+        con.execute("BEGIN TRANSACTION")
+        con.executemany(
+            """INSERT OR REPLACE INTO dwd_daily(station_id, date, parameter, value, quality)
+               VALUES (?,?,?,?,?)""",
+            batch,
+        )
+        con.execute("COMMIT")
+    except Exception:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:
+            pass
+        return 0
+    finally:
+        con.close()
+    return len(batch)
 
 
 @app.get("/archive/lookup")
@@ -481,15 +528,18 @@ def archive_history(
     end_date: str = Query(str(dt.date.today())),
     persist: bool = Query(True, description="ins DuckDB-Archiv uebernehmen"),
 ) -> JSONResponse:
-    """Volle Tageshistorie einer Station. Holt jahrweise (RAM-schonend),
-    schreibt optional ins Archiv und liefert kompakte Werte zurueck."""
+    """Volle Tageshistorie einer Station, jahrweise (RAM-schonend).
+
+    Max 10 Jahre pro Call (Browser-/Proxy-Timeouts!) – längere Zeiträume
+    in Fenstern abrufen, siehe /archiv-Seite und backfill.py.
+    Schreibt optional ins DuckDB-Archiv (idempotent)."""
     try:
         y0 = int(start_date[:4])
         y1 = int(end_date[:4])
     except Exception:
         raise HTTPException(400, "Datum Format YYYY-MM-DD erwartet")
-    if y1 - y0 > 60:
-        raise HTTPException(400, "Zeitraum zu gross (max 60 Jahre pro Call, sonst jahrweise blättern)")
+    if y1 - y0 > 10:
+        raise HTTPException(400, "Zeitraum zu gross (max 10 Jahre pro Call, sonst in Fenstern blättern)")
     all_rows: list[dict] = []
     for y in range(y0, y1 + 1):
         s = max(start_date, f"{y}-01-01")
@@ -516,7 +566,11 @@ def archive_history(
 
 @app.get("/archive/stats")
 def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
-    """Jahres-/Monats-Auswertung aus dem Archiv (Mittel, Summe, Kenn­tage)."""
+    """Jahres-/Monats-Auswertung aus dem Archiv.
+
+    Kennzahlen je Jahr: Temperaturmittel, Niederschlagssumme, Kenntage
+    (heiß/sommer/frost/eis), Heizgradtage (Basis 15 °C, Richtwert für
+    Heizenergie-Vergleiche) – plus Klimanormal 1991–2020 als Referenz."""
     con = _db()
     yearly = con.execute(
         """SELECT strftime(date,'%Y') AS year,
@@ -530,6 +584,7 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
              SUM(CASE WHEN parameter='temperature_air_max_2m' AND value>=25 THEN 1 ELSE 0 END) AS summer_days,
              SUM(CASE WHEN parameter='temperature_air_min_2m' AND value<0 THEN 1 ELSE 0 END) AS frost_days,
              SUM(CASE WHEN parameter='temperature_air_max_2m' AND value<0 THEN 1 ELSE 0 END) AS ice_days,
+             SUM(CASE WHEN parameter='temperature_air_mean_2m' AND value<15 THEN (15-value) ELSE 0 END) AS heating_degree_days,
              COUNT(DISTINCT date) AS days
            FROM dwd_daily WHERE station_id=? GROUP BY 1 ORDER BY 1""",
         [station_id],
@@ -539,10 +594,17 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
         """SELECT strftime(date,'%Y-%m') AS ym,
              AVG(CASE WHEN parameter='temperature_air_mean_2m' THEN value END) AS t_mean,
              SUM(CASE WHEN parameter='precipitation_height' THEN value ELSE 0 END) AS precip_sum
-           FROM dwd_daily WHERE station_id=? GROUP BY 1 ORDER BY 1 DESC LIMIT 36""",
+           FROM dwd_daily WHERE station_id=? GROUP BY 1 ORDER BY 1 DESC LIMIT 12""",
         [station_id],
     ).fetchall()
     mcols = [d[0] for d in con.description]
+    normal = con.execute(
+        """SELECT AVG(CASE WHEN parameter='temperature_air_mean_2m' THEN value END),
+                  SUM(CASE WHEN parameter='precipitation_height' THEN value ELSE 0 END)
+                  / NULLIF(COUNT(DISTINCT strftime(date,'%Y')),0)
+           FROM dwd_daily WHERE station_id=? AND date>='1991-01-01' AND date<'2021-01-01'""",
+        [station_id],
+    ).fetchone()
     count = con.execute(
         "SELECT COUNT(*), MIN(date), MAX(date) FROM dwd_daily WHERE station_id=?", [station_id]
     ).fetchone()
@@ -551,8 +613,12 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
         {
             "station_id": station_id,
             "archived_rows": count[0],
-            "archived_from": str(count[1]),
-            "archived_to": str(count[2]),
+            "archived_from": str(count[1]) if count[1] else None,
+            "archived_to": str(count[2]) if count[2] else None,
+            "normal_1991_2020": {
+                "t_mean": round(normal[0], 2) if normal[0] is not None else None,
+                "precip_year": round(normal[1], 1) if normal[1] is not None else None,
+            },
             "yearly": [dict(zip(cols, r)) for r in yearly],
             "monthly_recent": [dict(zip(mcols, r)) for r in monthly],
         }

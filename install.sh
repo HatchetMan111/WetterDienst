@@ -80,6 +80,16 @@ container_ip() {
   pct exec "$CTID" -- hostname -I 2>/dev/null | awk '{print $1}' || true
 }
 
+validate_config() {
+  info "Konfiguration: CT $CTID ($HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · $IPV4 via $BRIDGE · GW $GW"
+  [[ "$CTID" =~ ^[0-9]+$ ]] || fail "CTID muss numerisch sein (aktuell: $CTID)."
+  [[ "$IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || fail "IPV4 muss CIDR-Format haben, z.B. 192.168.1.120/24 (aktuell: $IPV4)."
+  pvesm status 2>/dev/null | awk 'NR>1{print $1}' | grep -qx "$STORAGE" \
+    || fail "Storage '$STORAGE' nicht gefunden – 'pvesm status' prüfen."
+  [[ -d "/sys/class/net/$BRIDGE" ]] || fail "Bridge '$BRIDGE' existiert nicht auf diesem Host."
+  ok "Konfiguration plausibel."
+}
+
 print_summary() {
   local ip
   ip="$(container_ip)"
@@ -106,6 +116,7 @@ fi
 if pct status "$CTID" &>/dev/null; then
   fail "CT $CTID existiert bereits. Update? → $0 --update $CTID (bzw. andere CTID per Env setzen)."
 fi
+validate_config
 
 fetch_sources
 info "Erstelle Container CT $CTID ..."

@@ -117,15 +117,25 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
 
 <div class="card">
   <h2>Jahresmittel Temperatur</h2>
+  <div id="statsSummary" class="muted" style="margin-bottom:10px"></div>
   <canvas id="chart" width="900" height="280"></canvas>
 </div>
 
 <div class="card">
-  <h2>Jahrestabelle</h2>
+  <h2 style="display:flex;justify-content:space-between;align-items:center">Jahrestabelle
+    <button class="ghost" onclick="downloadCSV()">CSV ↓</button></h2>
   <div style="overflow:auto"><table id="tbl"><thead><tr>
-    <th>Jahr</th><th>Tmittel °C</th><th>TmaxM °C</th><th>TminM °C</th><th>TmaxAbs</th><th>TminAbs</th>
-    <th>Nieder mm</th><th>Heiß≥30</th><th>Sommer≥25</th><th>Frost</th><th>Eis</th><th>Tage</th>
+    <th>Jahr</th><th>Tmittel °C</th><th>Abw. Normal</th><th>TmaxM °C</th><th>TminM °C</th><th>TmaxAbs</th><th>TminAbs</th>
+    <th>Nieder mm</th><th>Heiß≥30</th><th>Sommer≥25</th><th>Frost</th><th>Eis</th><th>HGT</th><th>Tage</th>
   </tr></thead><tbody></tbody></table></div>
+  <p class="muted">Abw. = Abweichung vom Klimanormal 1991–2020 · HGT = Heizgradtage (Basis 15 °C, Richtwert für Heizenergie-Vergleiche).</p>
+</div>
+
+<div class="card">
+  <h2>Letzte 12 Monate</h2>
+  <div style="overflow:auto"><table id="mtbl"><thead><tr>
+    <th>Monat</th><th>Tmittel °C</th><th>Niederschlag mm</th>
+  </tr></thead><tbody><tr><td colspan="3" class="muted">Noch keine Auswertung geladen.</td></tr></tbody></table></div>
 </div>
 
 <footer>Design inspiriert von <a href="https://github.com/breezy-weather/breezy-weather">Breezy Weather</a> (LGPL-3.0, kein Code übernommen) · Daten: DWD via wetterdienst</footer>
@@ -160,7 +170,20 @@ function fmtVal(p,v){
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json();}
 function msg(t){document.getElementById('msg').textContent=t;}
 
-async function lookup(){
+function setBusy(b){
+  document.querySelectorAll('button.primary,button.ghost').forEach(x=>{x.disabled=b;});
+  document.body.style.cursor=b?'wait':'';
+}
+function shareURL(){
+  try{
+    const p=new URLSearchParams(location.search);
+    p.set('plz',document.getElementById('plz').value.trim());
+    const sid=document.getElementById('station').value;
+    if(sid)p.set('station',sid);
+    history.replaceState(null,'','?'+p.toString());
+  }catch(e){}
+}
+async function lookup(preselect){
   const plz=document.getElementById('plz').value.trim();
   msg('suche '+plz+' …');
   try{
@@ -169,12 +192,31 @@ async function lookup(){
     const sel=document.getElementById('station');sel.innerHTML='';
     d.stations.forEach((s,i)=>{
       const o=document.createElement('option');
-      o.value=s.station_id;o.textContent=(s.station_id+' – '+s.name+' ('+s.state+')');
-      if(i===0)o.selected=true;sel.appendChild(o);
+      o.value=s.station_id;
+      o.textContent=(s.station_id+' – '+s.name+(s.height?' · '+Math.round(s.height)+' m':'')+' ('+s.state+')');
+      if((preselect&&s.station_id===preselect)||(!preselect&&i===0))o.selected=true;
+      sel.appendChild(o);
     });
     msg(d.stations.length+' Stationen gefunden.');
+    shareURL();
+    sel.onchange=shareURL;
     loadCurrent(d.geo.lat,d.geo.lon,d.geo.display_name);
   }catch(e){msg('Fehler: '+e.message);}
+}
+
+// Abgeleiteter Wetterzustand aus den neuesten Messwerten (Näherung, kein Modell)
+function condition(latest){
+  const v=p=>latest[p]!=null?latest[p].value:null;
+  const tmin=v('temperature_air_min_2m'),tmax=v('temperature_air_max_2m');
+  const prec=v('precipitation_height'),cloud=v('cloud_cover_total');
+  if(tmin!=null&&tmin<0&&prec!=null&&prec>0)return '❄️ Frost mit Niederschlag';
+  if(prec!=null&&prec>=5)return '🌧️ Regen';
+  if(prec!=null&&prec>0)return '🌦️ Schauer möglich';
+  if(cloud!=null&&cloud>=80)return '☁️ Bedeckt';
+  if(cloud!=null&&cloud>=40)return '⛅ Teils bewölkt';
+  if(tmax!=null&&tmax>=30)return '🥵 Heiß und sonnig';
+  if(tmax!=null&&tmax>=25)return '☀️ Sommerlich';
+  return '🌤️ Aktuell ruhig';
 }
 
 // Aktuelle Werte der nächsten Station → Hero + Kacheln + Stundenleiste
@@ -189,9 +231,9 @@ async function loadCurrent(lat,lon,label){
     document.getElementById('heroPlace').textContent=(label||st.name||'Station '+d.station_id).split(',').slice(0,2).join(',');
     document.getElementById('heroTemp').textContent=tMean?fmtVal(tMean.parameter,tMean.value):'–';
     const mx=latest.temperature_air_max_2m,mn=latest.temperature_air_min_2m;
-    document.getElementById('heroSub').textContent=
+    document.getElementById('heroSub').textContent=condition(latest)+' · '+
       (st.name?st.name+' ('+d.station_id+') ':'')+
-      (mx||mn?(' · Max '+(mx?fmtVal(mx.parameter,mx.value):'–')+' / Min '+(mn?fmtVal(mn.parameter,mn.value):'–')):'');
+      (mx||mn?('Max '+(mx?fmtVal(mx.parameter,mx.value):'–')+' / Min '+(mn?fmtVal(mn.parameter,mn.value):'–')):'');
     document.getElementById('heroMeta').textContent=tMean?('Stand: '+String(tMean.date).replace('T',' ').slice(0,16)+' UTC · Quelle: DWD'):'';
     // Kacheln: alle Parameter außer den Hero-Werten, max 8
     const skip=new Set(['temperature_air_mean_2m']);
@@ -229,34 +271,103 @@ async function loadHistory(){
   const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
   const from=document.getElementById('from').value||'1991-01-01';
   const to=document.getElementById('to').value||new Date().toISOString().slice(0,10);
-  msg('lade '+sid+' '+from+'…'+to+' (kann dauern) …');
+  setBusy(true);
   try{
-    // in 10-Jahres-Fenstern laden, damit der LXC (2GB) nicht überläuft
+    // in 10-Jahres-Fenstern laden (Backend-Limit + 2-GB-LXC schonen)
     const y0=parseInt(from.slice(0,4)),y1=parseInt(to.slice(0,4));
+    const total=Math.ceil((y1-y0+1)/10);
+    let n=0;
     for(let y=y0;y<=y1;y+=10){
-      const s=String(Math.max(from,y+'-01-01')),e=String(Math.min(to,(Math.min(y+9,y1))+'-12-31'));
-      msg('Fenster '+s+'…'+e+' …');
+      // Datumsstrings im Format YYYY-MM-DD lassen sich lexikografisch vergleichen
+      const lo=y+'-01-01',hi=(Math.min(y+9,y1))+'-12-31';
+      const s=from>lo?from:lo,e=to<hi?to:hi;
+      msg('Fenster '+s+'…'+e+' … ('+(++n)+' von '+total+')');
       await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
     }
     await loadStats();
   }catch(e){msg('Fehler: '+e.message);}
+  finally{setBusy(false);}
 }
+let lastYearly=[],lastNormal=null,lastSid='';
 async function loadStats(){
   const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
+  setBusy(true);
   try{
     const d=await j('/archive/stats?station_id='+encodeURIComponent(sid));
-    msg('Archiv: '+d.archived_rows+' Zeilen, '+d.archived_from+'…'+d.archived_to);
+    lastYearly=d.yearly||[];lastNormal=d.normal_1991_2020||null;lastSid=sid;
+    if(!lastYearly.length){
+      msg('Noch nichts im Archiv für Station '+sid+' – klicke „Historie laden + archivieren“.');
+      document.querySelector('#tbl tbody').innerHTML='';
+      document.getElementById('statsSummary').textContent='';
+      draw([]);
+      return;
+    }
+    msg('Archiv: '+d.archived_rows+' Messwerte, '+d.archived_from+'…'+d.archived_to+'.');
+    const norm=lastNormal&&lastNormal.t_mean!=null?lastNormal.t_mean:null;
+    // Klartext-Summary: Normal + neuestes volles Jahr + Heizgradtage
+    const full=lastYearly.filter(y=>y.t_mean!=null&&y.days>=300);
+    const newest=full.length?full[full.length-1]:lastYearly[lastYearly.length-1];
+    let sum='Klimanormal 1991–2020: '+(norm!=null?norm.toFixed(1)+' °C':'–');
+    if(lastNormal&&lastNormal.precip_year!=null)sum+=' / '+Math.round(lastNormal.precip_year)+' mm pro Jahr';
+    if(newest&&newest.t_mean!=null&&norm!=null){
+      const a=newest.t_mean-norm;
+      sum+=' · '+newest.year+': '+(a>=0?'+':'')+a.toFixed(1)+' °C '+(a>=0?'wärmer':'kälter')+' als normal';
+    }
+    if(newest&&newest.heating_degree_days!=null)sum+=' · Heizgradtage '+newest.year+': '+Math.round(newest.heating_degree_days).toLocaleString('de-DE');
+    document.getElementById('statsSummary').textContent=sum+'.';
+    // Jahrestabelle mit Anomalie-Färbung
     const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
-    d.yearly.forEach(y=>{
+    lastYearly.forEach(y=>{
       const tr=document.createElement('tr');
-      [y.year,f(y.t_mean),f(y.t_max_mean),f(y.t_min_mean),f(y.t_max_abs),f(y.t_min_abs),
-       Math.round(y.precip_sum||0),y.hot_days,y.summer_days,y.frost_days,y.ice_days,y.days
-      ].forEach(v=>{const td=document.createElement('td');td.textContent=v??'';tr.appendChild(td);});
+      tr.appendChild(mkTd(y.year,true));
+      tr.appendChild(mkTd(f(y.t_mean),false));
+      const tdA=document.createElement('td');
+      if(y.t_mean!=null&&norm!=null){
+        const a=y.t_mean-norm;
+        tdA.textContent=(a>=0?'+':'')+a.toFixed(1);
+        tdA.style.color=a>=0.5?'#c0392b':a<=-0.5?'#2471a3':'';
+        tdA.style.fontWeight='600';
+      }
+      tr.appendChild(tdA);
+      [f(y.t_max_mean),f(y.t_min_mean),f(y.t_max_abs),f(y.t_min_abs),
+       y.precip_sum!=null?Math.round(y.precip_sum):'',
+       y.hot_days,y.summer_days,y.frost_days,y.ice_days,
+       y.heating_degree_days!=null?Math.round(y.heating_degree_days).toLocaleString('de-DE'):'',
+       y.days
+      ].forEach(v=>tr.appendChild(mkTd(v,false)));
       tb.appendChild(tr);
     });
-    draw(d.yearly);
+    // Monatstabelle (letzte 12 Monate)
+    const mt=document.querySelector('#mtbl tbody');mt.innerHTML='';
+    (d.monthly_recent||[]).forEach(m=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(mkTd(m.ym,true));
+      tr.appendChild(mkTd(f(m.t_mean),false));
+      tr.appendChild(mkTd(m.precip_sum!=null?Math.round(m.precip_sum):'',false));
+      mt.appendChild(tr);
+    });
+    if(!(d.monthly_recent||[]).length)mt.innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
+    draw(lastYearly);
   }catch(e){msg('Fehler: '+e.message);}
+  finally{setBusy(false);}
 }
+function mkTd(v,left){const td=document.createElement('td');td.textContent=v??'';if(left)td.style.textAlign='left';return td;}
+function downloadCSV(){
+  if(!lastYearly.length)return msg('Erst Auswertung laden, dann exportieren.');
+  const head='Jahr;Tmittel_C;Abw_Normal_C;TmaxM_C;TminM_C;TmaxAbs_C;TminAbs_C;Niederschlag_mm;Heissttage;Sommertage;Frosttage;Eistage;Heizgradtage;Tage\n';
+  const norm=lastNormal&&lastNormal.t_mean!=null?lastNormal.t_mean:null;
+  const lines=lastYearly.map(y=>{
+    const a=(y.t_mean!=null&&norm!=null)?(y.t_mean-norm).toFixed(2):'';
+    return [y.year,num(y.t_mean),a,num(y.t_max_mean),num(y.t_min_mean),num(y.t_max_abs),num(y.t_min_abs),
+      y.precip_sum!=null?Math.round(y.precip_sum*10)/10:'',y.hot_days,y.summer_days,y.frost_days,y.ice_days,
+      y.heating_degree_days!=null?Math.round(y.heating_degree_days):'',y.days].join(';');
+  });
+  const blob=new Blob([head+lines.join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download='wetterarchiv_'+lastSid+'.csv';a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+function num(v){return v==null?'':(Math.round(v*100)/100);}
 function f(v){return v==null?'':Number(v).toFixed(1);}
 function msg(t){document.getElementById('msg').textContent=t;}
 function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
@@ -271,14 +382,31 @@ function draw(yearly){
   const px=i=>40+i*(c.width-60)/Math.max(1,vals.length-1);
   const py=v=>c.height-30-(v-min)/(max-min)*(c.height-60);
   x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
+  // Niederschlagsbalken (skaliert, max 40% der Höhe) hinter der Temperaturlinie
+  const pmax=Math.max(1,...vals.map(y=>y.precip_sum||0));
+  x.fillStyle='rgba(47,111,237,0.28)';
+  vals.forEach((y,i)=>{
+    const h=((y.precip_sum||0)/pmax)*(c.height-60)*0.4;
+    x.fillRect(px(i)-3,c.height-30-h,6,h);
+  });
   x.strokeStyle=acc;x.lineWidth=2.5;x.beginPath();
   vals.forEach((y,i)=>{i?x.lineTo(px(i),py(y.t_mean)):x.moveTo(px(i),py(y.t_mean));});
   x.stroke();x.lineWidth=1;
   x.fillStyle=fg;
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-12);});
-  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',44,22);
+  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C · Balken: Niederschlag (max '+Math.round(pmax)+' mm)',44,22);
 }
-lookup();
+// Start: ?plz=…&station=… auswerten (teilbarer Link), sonst Standard-PLZ
+(function init(){
+  let plz='97980',station=null;
+  try{
+    const p=new URLSearchParams(location.search);
+    if(p.get('plz'))plz=p.get('plz');
+    if(p.get('station'))station=p.get('station');
+  }catch(e){}
+  document.getElementById('plz').value=plz;
+  lookup(station);
+})();
 </script>
 </body>
 </html>
