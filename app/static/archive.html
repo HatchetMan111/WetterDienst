@@ -1,37 +1,118 @@
 <!doctype html>
-<html lang="de">
+<!--
+  WetterDienst /archiv – Design inspiriert von Breezy Weather (LGPL-3.0):
+  Hero-Header mit großer Temperatur, Detail-Kacheln (M3-Expressive-Blöcke),
+  horizontale Stundenleiste, Dark Mode. Kein Code übernommen, alles Vanilla-JS.
+  Daten: DWD via wetterdienst (eigene API: /weather/*, /archive/*).
+-->
+<html lang="de" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Wetter-Archiv – DWD-Station per PLZ</title>
+<title>WetterDienst – Wetter & Archiv</title>
 <style>
-body{font-family:system-ui,Arial,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;background:#f7f7f5;color:#222}
-.card{background:#fff;border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}
-input,select,button{font-size:1rem;padding:8px;border-radius:8px;border:1px solid #bbb}
-button{cursor:pointer;background:#111;color:#fff;border-color:#111}
-table{border-collapse:collapse;width:100%;font-size:.9rem}
-th,td{border:1px solid #ddd;padding:4px 6px;text-align:right}
+:root{
+  --primary:#2f6fed; --on-primary:#ffffff;
+  --surface:#f4f1e8; --surface-container:#ffffff; --surface-container-high:#ece8db;
+  --on-surface:#1c1b17; --on-surface-variant:#57534a; --outline:#e0dccf;
+  --radius:28px; --radius-s:20px;
+  --hero-from:#2f6fed; --hero-to:#7aa5ff;
+}
+html[data-theme="dark"]{
+  --primary:#9db9ff; --on-primary:#0a1f55;
+  --surface:#12140f; --surface-container:#1d2019; --surface-container-high:#262a20;
+  --on-surface:#e8e6df; --on-surface-variant:#b5b2a6; --outline:#33362b;
+  --hero-from:#0a1f55; --hero-to:#2f6fed;
+}
+@media (prefers-color-scheme: dark){
+  html[data-theme="auto"]{
+    --primary:#9db9ff; --on-primary:#0a1f55;
+    --surface:#12140f; --surface-container:#1d2019; --surface-container-high:#262a20;
+    --on-surface:#e8e6df; --on-surface-variant:#b5b2a6; --outline:#33362b;
+    --hero-from:#0a1f55; --hero-to:#2f6fed;
+  }
+}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;max-width:1024px;margin:0 auto;padding:0 16px 48px;background:var(--surface);color:var(--on-surface)}
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:18px 4px}
+.brand{font-size:1.3rem;font-weight:800;letter-spacing:.2px}
+.brand small{font-weight:400;color:var(--on-surface-variant)}
+.topbar nav{display:flex;gap:8px}
+.chipbtn{border:1px solid var(--outline);background:var(--surface-container);color:var(--on-surface);border-radius:999px;padding:8px 14px;font-size:.9rem;cursor:pointer;text-decoration:none}
+.hero{background:linear-gradient(135deg,var(--hero-from),var(--hero-to));color:#fff;border-radius:var(--radius);padding:28px 26px;margin:6px 0 14px;box-shadow:0 8px 24px rgba(47,111,237,.25)}
+.hero .place{font-size:1rem;opacity:.9}
+.hero .temp{font-size:4.2rem;font-weight:800;line-height:1;margin:6px 0}
+.hero .sub{font-size:1rem;opacity:.92}
+.hero .meta{font-size:.82rem;opacity:.75;margin-top:8px}
+.card{background:var(--surface-container);border:1px solid var(--outline);border-radius:var(--radius);padding:20px;margin:14px 0}
+.card h2{margin:0 0 12px;font-size:1.05rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{background:var(--surface-container-high);border-radius:var(--radius-s);padding:14px}
+.tile .k{font-size:.78rem;color:var(--on-surface-variant)}
+.tile .v{font-size:1.35rem;font-weight:700;margin-top:2px}
+.tile .u{font-size:.8rem;font-weight:400;color:var(--on-surface-variant)}
+.strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
+.hcard{flex:0 0 auto;min-width:96px;background:var(--surface-container-high);border-radius:var(--radius-s);padding:12px;text-align:center}
+.hcard .t{font-size:.78rem;color:var(--on-surface-variant)}
+.hcard .tv{font-size:1.15rem;font-weight:700}
+.hcard .p{font-size:.8rem;color:var(--on-surface-variant)}
+label{font-size:.9rem}
+input,select{font-size:1rem;padding:9px 12px;border-radius:999px;border:1px solid var(--outline);background:var(--surface-container);color:var(--on-surface);margin:2px}
+button.primary{cursor:pointer;background:var(--primary);color:var(--on-primary);border:none;border-radius:999px;padding:10px 18px;font-size:.95rem;font-weight:600}
+button.ghost{cursor:pointer;background:transparent;color:var(--primary);border:1px solid var(--outline);border-radius:999px;padding:10px 16px;font-size:.9rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+table{border-collapse:collapse;width:100%;font-size:.85rem}
+th,td{border-bottom:1px solid var(--outline);padding:5px 7px;text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
-canvas{width:100%;height:280px;background:#fff;border:1px solid #ddd;border-radius:8px}
-.muted{color:#666;font-size:.9rem}
+thead th{color:var(--on-surface-variant);font-weight:600}
+canvas{width:100%;height:280px;background:var(--surface-container-high);border-radius:var(--radius-s)}
+.muted{color:var(--on-surface-variant);font-size:.9rem}
+footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-align:center}
+@media(max-width:600px){.hero .temp{font-size:3.2rem}}
 </style>
 </head>
 <body>
-<h1>Wetter-Archiv: nächste DWD-Station per PLZ</h1>
-<p class="muted">PLZ eintragen → Ort wird geokodiert → nächste Stationen vom DWD → volle Tageshistorie ins DuckDB-Archiv laden → Jahresauswertung anzeigen. Mehrere User können nacheinander verschiedene PLZ abfragen; Archiv wächst pro Station.</p>
+<div class="topbar">
+  <div class="brand">WetterDienst <small>· DWD-Station & Archiv</small></div>
+  <nav>
+    <button class="chipbtn" id="themeBtn" onclick="toggleTheme()" title="Hell/Dunkel umschalten">🌓</button>
+    <a class="chipbtn" href="/docs">API</a>
+  </nav>
+</div>
+
+<div class="hero" id="hero">
+  <div class="place" id="heroPlace">–</div>
+  <div class="temp" id="heroTemp">–</div>
+  <div class="sub" id="heroSub">PLZ unten eintragen, dann erscheinen hier Station & aktuelle Werte.</div>
+  <div class="meta" id="heroMeta"></div>
+</div>
 
 <div class="card">
-  <label>PLZ <input id="plz" value="97980" maxlength="5" size="6"></label>
-  <button onclick="lookup()">Station suchen</button>
-  <span id="geo" class="muted"></span>
-  <div style="margin-top:8px">
+  <h2>Aktuell im Detail</h2>
+  <div class="grid" id="tiles"><div class="muted">Noch keine Messwerte geladen.</div></div>
+</div>
+
+<div class="card">
+  <h2>Letzte Stunden</h2>
+  <div class="strip" id="hourly"><div class="muted">–</div></div>
+</div>
+
+<div class="card">
+  <h2>Station & Archiv</h2>
+  <p class="muted">PLZ eintragen → Ort wird geokodiert → nächste Stationen vom DWD → volle Tageshistorie ins DuckDB-Archiv laden → Jahresauswertung. Mehrere User können nacheinander verschiedene PLZ abfragen; Archiv wächst pro Station.</p>
+  <div class="row">
+    <label>PLZ <input id="plz" value="97980" maxlength="5" size="6"></label>
+    <button class="primary" onclick="lookup()">Station suchen</button>
+    <span id="geo" class="muted"></span>
+  </div>
+  <div class="row">
     <label>Station <select id="station"></select></label>
     <label>von <input id="from" value="1991-01-01" size="10"></label>
     <label>bis <input id="to" value="" size="10" placeholder="YYYY-MM-DD"></label>
-    <button onclick="loadHistory()">Historie laden + archivieren</button>
-    <button onclick="loadStats()">Nur Auswertung</button>
+    <button class="primary" onclick="loadHistory()">Historie laden + archivieren</button>
+    <button class="ghost" onclick="loadStats()">Nur Auswertung</button>
   </div>
-  <div id="msg" class="muted"></div>
+  <div id="msg" class="muted" style="margin-top:8px"></div>
 </div>
 
 <div class="card">
@@ -47,8 +128,38 @@ canvas{width:100%;height:280px;background:#fff;border:1px solid #ddd;border-radi
   </tr></thead><tbody></tbody></table></div>
 </div>
 
+<footer>Design inspiriert von <a href="https://github.com/breezy-weather/breezy-weather">Breezy Weather</a> (LGPL-3.0, kein Code übernommen) · Daten: DWD via wetterdienst</footer>
+
 <script>
+// Theme (hell/dunkel/auto), gemerkt in localStorage
+function applyTheme(t){document.documentElement.dataset.theme=t;try{localStorage.setItem('wd-theme',t);}catch(e){}}
+function toggleTheme(){
+  const cur=document.documentElement.dataset.theme||'auto';
+  applyTheme(cur==='dark'?'light':cur==='light'?'auto':'dark');
+}
+try{applyTheme(localStorage.getItem('wd-theme')||'auto');}catch(e){}
+
+// Deutsche Labels für wetterdienst-Parameter (kanonisch), Rest wird lesbar gemacht
+const LABELS={
+  temperature_air_mean_2m:['Mitteltemp','°C'],temperature_air_max_2m:['Max','°C'],
+  temperature_air_min_2m:['Min','°C'],precipitation_height:['Niederschlag','mm'],
+  wind_speed:['Wind','m/s'],relative_humidity:['Luftfeuchte','%'],
+  pressure_air_site:['Luftdruck','hPa'],pressure_air_sea_level:['Luftdruck (NN)','hPa'],
+  sunshine_duration:['Sonne','min'],cloud_cover_total:['Wolken','%'],
+  temperature_dew_point_mean_2m:['Taupunkt','°C']
+};
+function prettyParam(p){return (LABELS[p]?LABELS[p][0]:p.replace(/_/g,' ').replace(/ 2m$/,''));}
+function unitOf(p){return LABELS[p]?LABELS[p][1]:'';}
+function fmtVal(p,v){
+  if(v==null)return '–';
+  if(p==='precipitation_height')return (Math.round(v*10)/10)+' '+unitOf(p);
+  if(typeof v==='number')return (Math.round(v*10)/10)+' '+unitOf(p);
+  return v+' '+unitOf(p);
+}
+
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json();}
+function msg(t){document.getElementById('msg').textContent=t;}
+
 async function lookup(){
   const plz=document.getElementById('plz').value.trim();
   msg('suche '+plz+' …');
@@ -62,18 +173,68 @@ async function lookup(){
       if(i===0)o.selected=true;sel.appendChild(o);
     });
     msg(d.stations.length+' Stationen gefunden.');
+    loadCurrent(d.geo.lat,d.geo.lon,d.geo.display_name);
   }catch(e){msg('Fehler: '+e.message);}
 }
+
+// Aktuelle Werte der nächsten Station → Hero + Kacheln + Stundenleiste
+async function loadCurrent(lat,lon,label){
+  try{
+    const d=await j('/weather/current?lat='+lat+'&lon='+lon);
+    const st=d.station||{};
+    const rows=(d.values||[]).slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+    const latest={};
+    rows.forEach(r=>{latest[r.parameter]=r;});  // je Parameter der neueste Wert
+    const tMean=latest.temperature_air_mean_2m||latest.temperature_air_max_2m;
+    document.getElementById('heroPlace').textContent=(label||st.name||'Station '+d.station_id).split(',').slice(0,2).join(',');
+    document.getElementById('heroTemp').textContent=tMean?fmtVal(tMean.parameter,tMean.value):'–';
+    const mx=latest.temperature_air_max_2m,mn=latest.temperature_air_min_2m;
+    document.getElementById('heroSub').textContent=
+      (st.name?st.name+' ('+d.station_id+') ':'')+
+      (mx||mn?(' · Max '+(mx?fmtVal(mx.parameter,mx.value):'–')+' / Min '+(mn?fmtVal(mn.parameter,mn.value):'–')):'');
+    document.getElementById('heroMeta').textContent=tMean?('Stand: '+String(tMean.date).replace('T',' ').slice(0,16)+' UTC · Quelle: DWD'):'';
+    // Kacheln: alle Parameter außer den Hero-Werten, max 8
+    const skip=new Set(['temperature_air_mean_2m']);
+    const tiles=document.getElementById('tiles');tiles.innerHTML='';
+    Object.keys(latest).filter(p=>!skip.has(p)).slice(0,8).forEach(p=>{
+      const r=latest[p],div=document.createElement('div');
+      div.className='tile';
+      div.innerHTML='<div class="k"></div><div class="v"></div>';
+      div.querySelector('.k').textContent=prettyParam(p);
+      div.querySelector('.v').textContent=fmtVal(p,r.value);
+      tiles.appendChild(div);
+    });
+    if(!tiles.children.length)tiles.innerHTML='<div class="muted">Keine Detailwerte verfügbar.</div>';
+    // Stundenleiste: neueste 8 Zeitpunkte mit Mitteltemp + Niederschlag
+    const byDate={};
+    rows.forEach(r=>{(byDate[r.date]=byDate[r.date]||{})[r.parameter]=r.value;});
+    const dates=Object.keys(byDate).sort().slice(-8);
+    const strip=document.getElementById('hourly');strip.innerHTML='';
+    dates.forEach(dt=>{
+      const g=byDate[dt],div=document.createElement('div');
+      div.className='hcard';
+      const t=g.temperature_air_mean_2m!=null?(Math.round(g.temperature_air_mean_2m*10)/10)+'°':'–';
+      const p=g.precipitation_height!=null?(Math.round(g.precipitation_height*10)/10)+' mm':'';
+      div.innerHTML='<div class="t"></div><div class="tv"></div><div class="p"></div>';
+      div.querySelector('.t').textContent=String(dt).slice(11,16)+' Uhr';
+      div.querySelector('.tv').textContent=t;
+      div.querySelector('.p').textContent=p;
+      strip.appendChild(div);
+    });
+    if(!dates.length)strip.innerHTML='<div class="muted">–</div>';
+  }catch(e){msg('Aktuell-Fehler: '+e.message);}
+}
+
 async function loadHistory(){
   const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
   const from=document.getElementById('from').value||'1991-01-01';
   const to=document.getElementById('to').value||new Date().toISOString().slice(0,10);
-  msg('lade '+sid+' '+from+'…'+to+' (jahrweise, kann dauern) …');
+  msg('lade '+sid+' '+from+'…'+to+' (kann dauern) …');
   try{
     // in 10-Jahres-Fenstern laden, damit der LXC (2GB) nicht überläuft
-    let y0=parseInt(from.slice(0,4)),y1=parseInt(to.slice(0,4));
+    const y0=parseInt(from.slice(0,4)),y1=parseInt(to.slice(0,4));
     for(let y=y0;y<=y1;y+=10){
-      const s=Math.max(from,y+'-01-01'),e=Math.min(to,(Math.min(y+9,y1))+'-12-31');
+      const s=String(Math.max(from,y+'-01-01')),e=String(Math.min(to,(Math.min(y+9,y1))+'-12-31'));
       msg('Fenster '+s+'…'+e+' …');
       await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
     }
@@ -98,20 +259,24 @@ async function loadStats(){
 }
 function f(v){return v==null?'':Number(v).toFixed(1);}
 function msg(t){document.getElementById('msg').textContent=t;}
+function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
 function draw(yearly){
   const c=document.getElementById('chart'),x=c.getContext('2d');
+  const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd',acc=cssVar('--primary')||'#2f6fed';
   x.clearRect(0,0,c.width,c.height);
   const vals=yearly.filter(y=>y.t_mean!=null);
+  x.fillStyle=fg;
   if(!vals.length){x.fillText('noch keine Daten – erst Historie laden',20,40);return;}
   const min=Math.min(...vals.map(y=>y.t_mean))-1,max=Math.max(...vals.map(y=>y.t_mean))+1;
-  const px=i=>20+i*(c.width-40)/Math.max(1,vals.length-1);
-  const py=v=>c.height-20-(v-min)/(max-min)*(c.height-40);
-  x.strokeStyle='#111';x.beginPath();
+  const px=i=>40+i*(c.width-60)/Math.max(1,vals.length-1);
+  const py=v=>c.height-30-(v-min)/(max-min)*(c.height-60);
+  x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
+  x.strokeStyle=acc;x.lineWidth=2.5;x.beginPath();
   vals.forEach((y,i)=>{i?x.lineTo(px(i),py(y.t_mean)):x.moveTo(px(i),py(y.t_mean));});
-  x.stroke();
-  x.fillStyle='#111';
-  vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-5);});
-  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',24,16);
+  x.stroke();x.lineWidth=1;
+  x.fillStyle=fg;
+  vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-12);});
+  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',44,22);
 }
 lookup();
 </script>

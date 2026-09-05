@@ -14,6 +14,7 @@ Proxmox-LXC (Debian 13, unprivileged). Alle Wetterdaten bleiben auf deinem Serve
 - **Historie & Archiv**: Tageshistorie je Station (bis ins 19. Jh., je nach Station) ins lokale DuckDB-Archiv laden
 - **PLZ-Suche**: beliebige deutsche PLZ eintragen → Ort wird geokodiert → nächste Stationen → Historie + Auswertung (multi-user-fähig, kein Account nötig)
 - **Auswertung**: Jahrestabelle (Temperaturmittel, Niederschlag, Heiß-/Sommer-/Frost-/Eistage) + Kurve, als HTML-Seite direkt im Container
+- **App-Design**: `/archiv`-Seite im Material-3-Stil (Hero mit aktueller Temperatur, Detail-Kacheln, Stundenleiste, Dark Mode) – inspiriert von Breezy Weather, Vanilla-JS ohne Framework
 - **Zwei APIs**: eigene schlanke API (`:8000`) für Home Assistant/Grafana/Skripte + native wetterdienst-REST-API (`:3000`) parallel
 
 ## Schnellstart: Einzeiler (Proxmox-Host als root)
