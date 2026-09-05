@@ -33,6 +33,23 @@ CTID=121 IPV4=192.168.1.121/24 GW=192.168.1.1 bash /tmp/wd-install.sh
 bash /tmp/wd-install.sh --update 120
 ```
 
+
+## Netzwerkprobleme? (hängt bei [1/7] / „Temporary failure resolving")
+
+Symptome: `ping 1.1.1.1` → 100 % Verlust, `apt` mit DNS-Fehlern. Der Netzwerk-Preflight
+bricht sofort ab – bei älterem Stand mit `Ctrl+C` abbrechen. Prüfliste (root auf dem Host):
+
+```bash
+pct exec <ID> -- ip route              # default via <GW> erwartet
+pct exec <ID> -- cat /etc/resolv.conf  # DNS erwartet
+ip route | grep default                # stimmt GW? sonst GW-Env anpassen
+pve-firewall status                    # Firewall (Datacenter/Node/CT) blockiert?
+pct stop <ID> && ping <CT-IP>          # antwortet etwas? -> IP-Konflikt
+```
+
+Häufigste Ursachen: falsches Gateway, aktive Proxmox-Firewall, doppelte IP.
+Nach dem Fix **kein** Neuaufbau nötig: `bash /tmp/wd-install.sh --update <ID>`.
+
 ## Manuell (Proxmox-Host als root)
 
 ```bash

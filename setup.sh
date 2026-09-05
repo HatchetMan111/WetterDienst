@@ -13,6 +13,20 @@ WITH_RADAR_EXTRA="${WITH_RADAR_EXTRA:-0}"  # 1 = schwere radarplus-Abhängigkeit
 
 export DEBIAN_FRONTEND=noninteractive
 
+echo "[0/7] Netzwerk-Check (Abbruch statt 30-Min-Hänger) ..."
+if ! getent hosts deb.debian.org >/dev/null 2>&1 && ! ping -c1 -W5 1.1.1.1 >/dev/null 2>&1; then
+  echo "FEHLER: kein Internet im Container (weder DNS noch ping 1.1.1.1)." >&2
+  echo "Auf dem Proxmox-Host prüfen: Gateway (GW), DNS, Firewall, IP-Konflikt." >&2
+  echo "Siehe README Abschnitt 'Netzwerkprobleme?'. Danach setup.sh erneut starten." >&2
+  exit 1
+fi
+# Harte Timeouts für apt (Default: ewige Retries bei totem Netz)
+cat >/etc/apt/apt.conf.d/99-wetterdienst-timeouts <<'EOF'
+Acquire::http::Timeout "20";
+Acquire::https::Timeout "20";
+Acquire::Retries "2";
+EOF
+
 echo "[1/7] Systempakete ..."
 apt-get update
 apt-get install -y --no-install-recommends \

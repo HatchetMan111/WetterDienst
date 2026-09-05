@@ -130,7 +130,27 @@ fi
 
 echo "Warte auf Netzwerk ..."
 sleep 8
-pct exec "$CTID" -- ping -c1 -W3 1.1.1.1 || pct exec "$CTID" -- ip a
+# Preflight: ohne funktionierendes Netz hängt apt/pip später endlos (30+ Min).
+# Lieber sofort abbrechen mit konkreter Diagnose.
+if ! pct exec "$CTID" -- ping -c2 -W5 1.1.1.1 >/dev/null 2>&1; then
+  echo "FEHLER: CT $CTID hat keine IPv4-Verbindung nach außen (ping 1.1.1.1 schlägt fehl)." >&2
+  echo "Der Container bleibt bestehen – bitte prüfen:" >&2
+  echo "  1) pct exec $CTID -- ip route              (default via $GW erwartet)" >&2
+  echo "  2) pct exec $CTID -- cat /etc/resolv.conf   (DNS: $DNS)" >&2
+  echo "  3) Stimmt das Gateway? Host: ip route | grep default  (ggf. GW-Env anpassen)" >&2
+  echo "  4) Proxmox-Firewall (Datacenter/Node/CT) blockiert? Zum Test ggf. deaktivieren" >&2
+  echo "  5) IP-Konflikt? CT stoppen, dann vom Host: ping ${IPV4%%/*} (darf NICHT antworten)" >&2
+  echo "Danach wahlweise: ./push-and-setup.sh $CTID  (Netz i.O., Setup fortsetzen)" >&2
+  echo "  oder bei Neuaufbau: pct stop $CTID && pct destroy $CTID" >&2
+  exit 1
+fi
+if ! pct exec "$CTID" -- getent hosts deb.debian.org >/dev/null 2>&1; then
+  echo "WARNUNG: DNS im CT scheitert (ping geht, Namen nicht)." >&2
+  echo "Inhalt /etc/resolv.conf des Containers:" >&2
+  pct exec "$CTID" -- cat /etc/resolv.conf || true
+  echo "Tipp: DNS-Env prüfen (z.B. DNS=\"1.1.1.1 8.8.8.8\") und CT neu erstellen." >&2
+fi
+echo "Netzwerk-Check OK."
 
 echo ""
 echo "Container läuft (CT $CTID, IP $IPV4). Nächster Schritt (Dateien in den CT kopieren + Setup starten):"
