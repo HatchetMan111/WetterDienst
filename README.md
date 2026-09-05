@@ -36,8 +36,10 @@ bash /tmp/wd-install.sh --update 120
 
 ## Netzwerkprobleme? (hängt bei [1/7] / „Temporary failure resolving")
 
-Symptome: `ping 1.1.1.1` → 100 % Verlust, `apt` mit DNS-Fehlern. Der Netzwerk-Preflight
-bricht sofort ab – bei älterem Stand mit `Ctrl+C` abbrechen. Prüfliste (root auf dem Host):
+Symptome: `ping 1.1.1.1` → 100 % Verlust, `apt` mit DNS-Fehlern. Der Installer
+versucht es ~60 s lang und bricht dann mit **automatischer Diagnose** ab
+(Host-Route, Bridge-IP, CT-Routen, DNS, Firewall-Status plus Einschätzung
+Gateway- vs. Upstream-Problem) – bei älterem Stand mit `Ctrl+C` abbrechen. Prüfliste (root auf dem Host):
 
 ```bash
 pct exec <ID> -- ip route              # default via <GW> erwartet

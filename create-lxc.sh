@@ -128,19 +128,30 @@ if [[ -n "$SSH_PUBKEY" && -f "$SSH_PUBKEY" ]]; then
   pct push "$CTID" "$SSH_PUBKEY" /root/.ssh/authorized_keys --perms 600 || true
 fi
 
-echo "Warte auf Netzwerk ..."
-sleep 8
-# Preflight: ohne funktionierendes Netz hängt apt/pip später endlos (30+ Min).
-# Lieber sofort abbrechen mit konkreter Diagnose.
-if ! pct exec "$CTID" -- ping -c2 -W5 1.1.1.1 >/dev/null 2>&1; then
-  echo "FEHLER: CT $CTID hat keine IPv4-Verbindung nach außen (ping 1.1.1.1 schlägt fehl)." >&2
-  echo "Der Container bleibt bestehen – bitte prüfen:" >&2
-  echo "  1) pct exec $CTID -- ip route              (default via $GW erwartet)" >&2
-  echo "  2) pct exec $CTID -- cat /etc/resolv.conf   (DNS: $DNS)" >&2
-  echo "  3) Stimmt das Gateway? Host: ip route | grep default  (ggf. GW-Env anpassen)" >&2
-  echo "  4) Proxmox-Firewall (Datacenter/Node/CT) blockiert? Zum Test ggf. deaktivieren" >&2
-  echo "  5) IP-Konflikt? CT stoppen, dann vom Host: ping ${IPV4%%/*} (darf NICHT antworten)" >&2
-  echo "Danach wahlweise: ./push-and-setup.sh $CTID  (Netz i.O., Setup fortsetzen)" >&2
+echo "Warte auf Netzwerk (bis zu ~60s – Bridge-Forwarding braucht einen Moment) ..."
+# Preflight: ohne funktionierendes Netz hängen apt/pip später endlos (30+ Min).
+# Lieber mit Retry und automatischer Diagnose abbrechen als raten lassen.
+NET_OK=0
+for TRY in 1 2 3 4 5 6; do
+  if pct exec "$CTID" -- ping -c2 -W5 1.1.1.1 >/dev/null 2>&1; then NET_OK=1; break; fi
+  echo "Versuch $TRY/6 ohne Antwort – warte 10s ..."
+  sleep 10
+done
+if [[ "$NET_OK" != "1" ]]; then
+  echo "FEHLER: CT $CTID hat keine IPv4-Verbindung nach außen." >&2
+  echo "--- Diagnose (automatisch erhoben) ---" >&2
+  echo "Host default-Route: $(ip route 2>/dev/null | grep '^default' || echo '?')" >&2
+  echo "Host $BRIDGE-Adresse: $(ip -4 addr show "$BRIDGE" 2>/dev/null | sed -n 's/.*inet \([0-9.\/]*\).*/\1/p' | tr '\n' ' ')" >&2
+  echo "Host-Firewall: $(pve-firewall status 2>/dev/null || echo '? (pve-firewall nicht abfragbar)')" >&2
+  echo "CT Routen: $(pct exec "$CTID" -- ip route 2>/dev/null | tr '\n' '; ')" >&2
+  echo "CT DNS: $(pct exec "$CTID" -- cat /etc/resolv.conf 2>/dev/null | grep -v '^[#;]' | grep -v '^[[:space:]]*$' | tr '\n' ' ')" >&2
+  if pct exec "$CTID" -- ping -c2 -W5 "$GW" >/dev/null 2>&1; then
+    echo "-> Gateway $GW ist vom CT erreichbar, Internet dahinter nicht: Router-Upstream oder Firewall (Proxmox/Router) prüfen." >&2
+  else
+    echo "-> Gateway $GW ist vom CT NICHT erreichbar: IP/Subnetz/Gateway passen nicht zum LAN, oder Firewall/VLAN blockiert." >&2
+    echo "   Passt $IPV4 zum LAN des Hosts (siehe Host $BRIDGE-Adresse oben)? Sonst IPV4/GW/BRIDGE per Env setzen." >&2
+  fi
+  echo "Danach (kein Neuaufbau nötig): bash install.sh --update $CTID  (Setup fortsetzen)" >&2
   echo "  oder bei Neuaufbau: pct stop $CTID && pct destroy $CTID" >&2
   exit 1
 fi
