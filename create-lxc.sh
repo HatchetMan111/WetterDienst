@@ -5,7 +5,11 @@
 set -euo pipefail
 
 # ---------- Konfiguration (anpassen oder per Env setzen) ----------
+# Erkennung, ob der Wert explizit gesetzt wurde (für Auto-ID-Auswahl relevant)
+CTID_WAS_DEFAULT=0; [[ -n "${CTID:-}" ]] || CTID_WAS_DEFAULT=1
 CTID="${CTID:-120}"
+IPV4_WAS_DEFAULT=0; [[ -n "${IPV4:-}" ]] || IPV4_WAS_DEFAULT=1
+IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
 HOSTNAME="${HOSTNAME:-wetterdienst}"
 TEMPLATE="${TEMPLATE:-}"                 # leer = automatisch neuestes debian-13-standard
 STORAGE="${STORAGE:-local-lvm}"          # z.B. local-lvm oder local-zfs
@@ -14,7 +18,6 @@ CORES="${CORES:-2}"
 MEMORY="${MEMORY:-2048}"                 # MB
 SWAP="${SWAP:-512}"                      # MB
 BRIDGE="${BRIDGE:-vmbr0}"
-IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
 GW="${GW:-192.168.1.1}"
 DNS="${DNS:-192.168.1.1 1.1.1.1}"
 UNPRIVILEGED="${UNPRIVILEGED:-1}"        # 1 = unprivileged (empfohlen)
@@ -23,9 +26,32 @@ SSH_PUBKEY="${SSH_PUBKEY:-${HOME}/.ssh/id_rsa.pub}"  # optional, "" lassen zum �
 # ----------------------------------------------
 
 if pct status "$CTID" &>/dev/null; then
-  echo "CT $CTID existiert bereits. Abbruch."
-  pct status "$CTID"
-  exit 1
+  if [[ "$CTID_WAS_DEFAULT" == "1" ]]; then
+    # Standard-ID belegt und keine explizite ID gewünscht:
+    # automatisch auf die nächste freie ID ausweichen.
+    NEWID="$(pvesh get /cluster/nextid 2>/dev/null || true)"
+    if ! [[ "$NEWID" =~ ^[0-9]+$ ]] || pct status "$NEWID" &>/dev/null; then
+      NEWID=120
+      while pct status "$NEWID" &>/dev/null; do NEWID=$((NEWID + 1)); done
+    fi
+    echo "CT $CTID ist belegt – weiche auf nächste freie ID $NEWID aus."
+    CTID="$NEWID"
+    if [[ "$IPV4_WAS_DEFAULT" == "1" ]]; then
+      if [[ "$CTID" -le 254 ]]; then
+        IPV4="192.168.1.${CTID}/24"
+        echo "IP automatisch angepasst: $IPV4 (eigene IP per IPV4-Env setzbar)"
+      else
+        echo "WARNUNG: ID > 254 – IP $IPV4 beibehalten, ggf. Kollision prüfen!"
+      fi
+    else
+      echo "Hinweis: konfigurierte IP $IPV4 beibehalten (war explizit gesetzt)."
+    fi
+  else
+    echo "CT $CTID existiert bereits. Abbruch."
+    pct status "$CTID"
+    echo "Update? → bash install.sh --update $CTID (bzw. andere CTID per Env setzen)."
+    exit 1
+  fi
 fi
 
 # Template auflösen: neuestes debian-13-standard aus den verfügbaren Templates
@@ -75,10 +101,15 @@ sleep 8
 pct exec "$CTID" -- ping -c1 -W3 1.1.1.1 || pct exec "$CTID" -- ip a
 
 echo ""
-echo "Container läuft. Nächster Schritt (Dateien in den CT kopieren + Setup starten):"
+echo "Container läuft (CT $CTID, IP $IPV4). Nächster Schritt (Dateien in den CT kopieren + Setup starten):"
 echo "  pct push $CTID setup.sh /root/setup.sh"
 echo "  pct push $CTID app/weather_api.py /root/weather_api.py"
 echo "  pct exec $CTID -- bash /root/setup.sh"
 echo ""
 echo "Oder aus diesem Repo-Verzeichnis heraus alles auf einmal:"
 echo "  ./push-and-setup.sh $CTID"
+
+# Rückmeldung der (ggf. automatisch gewählten) ID an aufrufende Skripte
+if [[ -n "${CHOSEN_CTID_FILE:-}" ]]; then
+  echo "$CTID" > "$CHOSEN_CTID_FILE"
+fi

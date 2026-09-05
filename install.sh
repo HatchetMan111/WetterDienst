@@ -4,8 +4,9 @@
 #
 # Auf dem Proxmox-Host als root ausführen. Erstellt den LXC, spielt die
 # Wetter-Anwendung ein (wetterdienst + eigene REST-API + PLZ-Archiv) und
-# startet alles per systemd. Idempotent: vorhandenen Container per
-# --update nur aktualisieren statt neu erstellen.
+# startet alles per systemd. Ist CT 120 belegt, wird automatisch die nächste
+# freie ID gewählt (IP-Oktett folgt der ID, solange keine eigene IP gesetzt ist).
+# Vorhandenen Container per --update nur aktualisieren statt neu erstellen.
 #
 # Neuinstallation (Standardwerte: CT 120, 192.168.1.120/24):
 #   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
@@ -112,16 +113,19 @@ if [[ "$MODE" == "update" ]]; then
   exit 0
 fi
 
-# --- Neuinstallation ---
-if pct status "$CTID" &>/dev/null; then
-  fail "CT $CTID existiert bereits. Update? → $0 --update $CTID (bzw. andere CTID per Env setzen)."
-fi
+# --- Neuinstallation (create-lxc.sh weicht bei belegter Standard-ID automatisch aus) ---
 validate_config
 
 fetch_sources
-info "Erstelle Container CT $CTID ..."
+info "Erstelle Container ..."
 export CTID  # create-lxc.sh liest alle Werte per Env (HOSTNAME, IPV4, STORAGE, ...)
+export CHOSEN_CTID_FILE="$SRC_DIR/chosen_ctid"
 bash "$SRC_DIR/create-lxc.sh"
+if [[ -f "$CHOSEN_CTID_FILE" ]]; then
+  CTID="$(cat "$CHOSEN_CTID_FILE")"
+  export CTID
+  ok "Weiter mit CT $CTID."
+fi
 info "Spiele Anwendung ein ..."
 bash "$SRC_DIR/push-and-setup.sh" "$CTID"
 print_summary
