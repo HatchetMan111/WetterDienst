@@ -16,7 +16,9 @@ fi
 CTID="${CTID:-120}"
 IPV4_WAS_DEFAULT=0; [[ -n "${IPV4:-}" ]] || IPV4_WAS_DEFAULT=1
 IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
-HOSTNAME="${HOSTNAME:-wetterdienst}"
+# CT_HOSTNAME statt HOSTNAME: $HOSTNAME setzt bash automatisch auf den
+# Proxmox-Hostnamen (z.B. "Prox") und würde den Default übersteuern.
+CT_HOSTNAME="${CT_HOSTNAME:-wetterdienst}"
 TEMPLATE="${TEMPLATE:-}"                 # leer = automatisch neuestes debian-13-standard
 STORAGE_WAS_DEFAULT=0; [[ -n "${STORAGE:-}" ]] || STORAGE_WAS_DEFAULT=1
 STORAGE="${STORAGE:-local-lvm}"          # Default; falls unbrauchbar -> erstes aktives rootdir-Storage
@@ -107,9 +109,9 @@ if ! rootdir_storages | grep -qx "$STORAGE"; then
 fi
 ROOTFS_SIZE="${DISK_SIZE%G}"  # numerisch in GB – gilt für lvmthin, zfs und dir
 
-echo "Erstelle CT $CTID ($HOSTNAME) auf $STORAGE ..."
+echo "Erstelle CT $CTID ($CT_HOSTNAME) auf $STORAGE ..."
 pct create "$CTID" "$TEMPLATE" \
-  --hostname "$HOSTNAME" \
+  --hostname "$CT_HOSTNAME" \
   --cores "$CORES" \
   --memory "$MEMORY" \
   --swap "$SWAP" \

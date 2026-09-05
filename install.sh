@@ -18,7 +18,7 @@
 # Bestehenden Container aktualisieren (App-Dateien neu einspielen + Restart):
 #   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)" -- --update 120
 #
-# Alle Variablen (CTID, HOSTNAME, STORAGE, DISK_SIZE, CORES, MEMORY, SWAP,
+# Alle Variablen (CTID, CT_HOSTNAME, STORAGE, DISK_SIZE, CORES, MEMORY, SWAP,
 # BRIDGE, IPV4, GW, DNS, UNPRIVILEGED, AUTOSTART, SSH_PUBKEY,
 # WETTERDIENST_VERSION, APP_PORT, WITH_CADDY, WITH_RADAR_EXTRA) per Env setzbar.
 ###############################################################################
@@ -32,7 +32,7 @@ set -euo pipefail
 CTID_EXPLICIT=0
 if [[ -n "${CTID:-}" ]]; then CTID_EXPLICIT=1; fi
 CTID="${CTID:-120}"
-HOSTNAME="${HOSTNAME:-wetterdienst}"
+CT_HOSTNAME="${CT_HOSTNAME:-wetterdienst}"  # NICHT HOSTNAME: bash belegt das mit dem Proxmox-Hostnamen
 STORAGE="${STORAGE:-local-lvm}"
 DISK_SIZE="${DISK_SIZE:-32G}"
 CORES="${CORES:-2}"
@@ -101,7 +101,7 @@ container_ip() {
 }
 
 validate_config() {
-  info "Konfiguration: CT $CTID ($HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · $IPV4 via $BRIDGE · GW $GW"
+  info "Konfiguration: CT $CTID ($CT_HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · $IPV4 via $BRIDGE · GW $GW"
   [[ "$CTID" =~ ^[0-9]+$ ]] || fail "CTID muss numerisch sein (aktuell: $CTID)."
   [[ "$IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || fail "IPV4 muss CIDR-Format haben, z.B. 192.168.1.120/24 (aktuell: $IPV4)."
   [[ -d "/sys/class/net/$BRIDGE" ]] || fail "Bridge '$BRIDGE' existiert nicht auf diesem Host."
@@ -136,7 +136,7 @@ validate_config
 
 fetch_sources
 info "Erstelle Container ..."
-export CTID CTID_EXPLICIT  # create-lxc.sh liest alle Werte per Env (HOSTNAME, IPV4, STORAGE, ...)
+export CTID CTID_EXPLICIT  # create-lxc.sh liest alle Werte per Env (CT_HOSTNAME, IPV4, STORAGE, ...)
 export CHOSEN_CTID_FILE="$SRC_DIR/chosen_ctid"
 bash "$SRC_DIR/create-lxc.sh"
 if [[ -f "$CHOSEN_CTID_FILE" ]]; then
