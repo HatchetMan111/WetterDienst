@@ -116,6 +116,7 @@ CT 120 `wetterdienst`, Debian 13, unprivileged, 2 vCPU, 2048 MB RAM, 512 MB Swap
 - PLZ-Geokodierung: Nominatim (OpenStreetMap), Ergebnis gecacht
 - Upstream-Hinweis: wetterdienst ist pre-1.0 – Version pinnen, Updates bewusst einspielen
 - Schweres Radar (wradlib/xradar) ist absichtlich default-aus, zuschaltbar via `WITH_RADAR_EXTRA=1`
+- Alte CPU ohne AVX2 (z.B. ältere Xeons): wird automatisch erkannt, kompatibler Polars-Build wird installiert
 
 ## Lizenz
 

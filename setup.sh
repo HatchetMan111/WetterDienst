@@ -59,6 +59,14 @@ fi
 # Eigene API-Basis (im venv, damit systemd denselben Interpreter nutzt)
 "$VENV/bin/pip" install -r "$APP_DIR/requirements.txt" || \
 "$VENV/bin/pip" install fastapi 'uvicorn[standard]' duckdb httpx python-dotenv
+# Alte CPUs ohne AVX2 (z.B. ältere Homelab-Xeons): Standard-Polars stirbt mit
+# "Illegal instruction" beim Import. Dann kompatiblen Build erzwingen
+# (ersetzt die Polars-Dateien 1:1, Version bleibt im wetterdienst-Fenster).
+if ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+  echo "CPU ohne AVX2 erkannt – installiere kompatiblen Polars-Build ..."
+  "$VENV/bin/pip" install --force-reinstall --no-deps "polars-rtcompat>=1.43,<2" \
+    || "$VENV/bin/pip" install --force-reinstall --no-deps "polars-lts-cpu>=1.43,<2"
+fi
 
 "$VENV/bin/python" -c "import wetterdienst; print('wetterdienst', wetterdienst.__version__)"
 "$VENV/bin/wetterdienst" --help | head -20 || true
