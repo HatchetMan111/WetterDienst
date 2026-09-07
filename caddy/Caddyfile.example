@@ -2,8 +2,17 @@
 # Datei nach /etc/caddy/Caddyfile kopieren und Domain anpassen.
 
 weather.lan {
-    # Eigene API
+    # Eigene API + Archiv-Seite
     handle /weather/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /archive/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /archiv {
+        reverse_proxy 127.0.0.1:8000
+    }
+    handle /static/* {
         reverse_proxy 127.0.0.1:8000
     }
     handle /health {
@@ -17,6 +26,6 @@ weather.lan {
         reverse_proxy 127.0.0.1:3000
     }
     handle {
-        respond "wetterdienst-LXC: /weather/*, /health, /docs, /wd/*" 200
+        respond "wetterdienst-LXC: /archiv, /weather/*, /archive/*, /health, /docs, /wd/*" 200
     }
 }

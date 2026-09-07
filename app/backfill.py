@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Cron-/CLI-Backfill: Station ins DuckDB-Archiv laden (jahrweise, RAM-schonend).
 
+Läuft mit dem venv-Python und den Rechten des Archiv-Eigentümers, z.B. im LXC:
+  sudo -u wetterdienst /opt/wetterdienst-venv/bin/python /opt/weather-api/backfill.py --station 05779
+Eigenes Datenverzeichnis: WEATHER_DATA_DIR=/pfad/... (braucht Schreibrechte).
+
 Beispiel:
   python backfill.py --station 05779 --start 1991-01-01
   python backfill.py --station 05779 --start 1900-01-01 --end 2024-12-31
 Nutzt dieselben Helfer wie weather_api.py (wetterdienst DWD daily climate_summary).
 """
 import argparse
+import datetime as dt
 import sys
 from pathlib import Path
 
@@ -18,7 +23,7 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--station", required=True, help="DWD station_id, z.B. 05779")
     p.add_argument("--start", default="1991-01-01")
-    p.add_argument("--end", default="2024-12-31")
+    p.add_argument("--end", default=str(dt.date.today()))
     p.add_argument("--step", type=int, default=5, help="Jahre pro Chunk")
     a = p.parse_args()
     y0, y1 = int(a.start[:4]), int(a.end[:4])

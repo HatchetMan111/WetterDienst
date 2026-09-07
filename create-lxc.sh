@@ -133,6 +133,7 @@ pct create "$CTID" "$TEMPLATE" \
   --features nesting=1
 
 if [[ -n "$SSH_PUBKEY" && -f "$SSH_PUBKEY" ]]; then
+  pct exec "$CTID" -- mkdir -p /root/.ssh
   pct push "$CTID" "$SSH_PUBKEY" /root/.ssh/authorized_keys --perms 600 || true
 fi
 

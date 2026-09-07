@@ -303,9 +303,22 @@ def current(
         sid = str(near[0].get("station_id", "")).strip()
         if not sid:
             raise HTTPException(502, f"Stations-ID fehlt: {near[0]}")
-        values = _observation_values(sid)
-        # letzte ~60 Zeilen = ca. 6 Stundenwerte x ~10 Parameter (für Stundenleiste)
-        payload = {"station": near[0], "station_id": sid, "values": values[-60:]}
+        values = _observation_values(sid)[-60:]  # ca. 6 Stunden x ~10 Parameter
+        # Tageswerte (Max/Min/Niederschlag) dazu – macht Hero/Kacheln erst
+        # aussagekräftig; darf current nie zum Fehlschlagen bringen.
+        try:
+            end = dt.date.today()
+            start = end - dt.timedelta(days=2)
+            req_daily = _resolve_observation_request(
+                [[("daily", "climate_summary")]],
+                start_date=str(start),
+                end_date=str(end),
+            ).filter_by_station_id(station_id=(sid,))
+            values = values + _to_records(req_daily.values.all().df, limit=60)
+        except Exception as exc:
+            log.info("daily enrich for current failed: %s", exc)
+        # Stunden- + Tageswerte gemischt (Frontend sortiert nach Datum)
+        payload = {"station": near[0], "station_id": sid, "values": values}
     except HTTPException:
         raise
     except Exception as exc:
@@ -557,7 +570,7 @@ def archive_lookup(plz: str = Query(..., min_length=4, max_length=6)) -> JSONRes
 def archive_history(
     station_id: str = Query(..., min_length=3),
     start_date: str = Query("1900-01-01"),
-    end_date: str = Query(str(dt.date.today())),
+    end_date: str | None = Query(None, description="YYYY-MM-DD, Default: heute"),
     persist: bool = Query(True, description="ins DuckDB-Archiv uebernehmen"),
 ) -> JSONResponse:
     """Volle Tageshistorie einer Station, jahrweise (RAM-schonend).
@@ -565,6 +578,8 @@ def archive_history(
     Max 10 Jahre pro Call (Browser-/Proxy-Timeouts!) – längere Zeiträume
     in Fenstern abrufen, siehe /archiv-Seite und backfill.py.
     Schreibt optional ins DuckDB-Archiv (idempotent)."""
+    if not end_date:
+        end_date = str(dt.date.today())
     try:
         y0 = int(start_date[:4])
         y1 = int(end_date[:4])

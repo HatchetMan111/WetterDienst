@@ -8,8 +8,9 @@ Type=simple
 User=wetterdienst
 WorkingDirectory=/opt/weather-api
 Environment=WEATHER_DATA_DIR=/var/lib/wetterdienst
+Environment=APP_PORT=8000
 EnvironmentFile=-/opt/weather-api/.env
-ExecStart=/opt/wetterdienst-venv/bin/uvicorn weather_api:app --host 0.0.0.0 --port 8000 --workers 2
+ExecStart=/bin/sh -c 'exec /opt/wetterdienst-venv/bin/uvicorn weather_api:app --host 0.0.0.0 --port $APP_PORT --workers 2'
 Restart=on-failure
 RestartSec=5
 

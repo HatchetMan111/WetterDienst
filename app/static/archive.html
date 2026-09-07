@@ -9,6 +9,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="WetterDienst: DWD-Station per PLZ finden, Tageshistorie archivieren und Klima auswerten – selbstgehostet.">
+<link rel="icon" href="data:image/svg+xml,%F0%9F%8C%A6%EF%B8%8F">
 <title>WetterDienst – Wetter & Archiv</title>
 <style>
 :root{
@@ -127,24 +129,24 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
     <button class="ghost" onclick="setRange(30)">30 Jahre</button>
     <button class="ghost" onclick="setRange(0)">Alles ab 1991</button>
   </div>
-  <div id="msg" class="muted" style="margin-top:8px"></div>
-  <div class="progress" id="prog"><div id="bar"></div></div>
+  <div id="msg" class="muted" style="margin-top:8px" role="status"></div>
+  <div class="progress" id="prog" role="progressbar" aria-label="Ladefortschritt" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
 </div>
 
 <div class="card">
   <h2>Jahresmittel Temperatur</h2>
   <div id="statsSummary" class="muted" style="margin-bottom:10px"></div>
-  <canvas id="chart" width="900" height="280"></canvas>
+  <canvas id="chart" width="900" height="280" role="img" aria-label="Liniendiagramm Jahresmitteltemperatur mit Klimanormal"></canvas>
 </div>
 
 <div class="card">
   <h2>Niederschlag Jahressumme</h2>
-  <canvas id="chartP" width="900" height="220"></canvas>
+  <canvas id="chartP" width="900" height="220" role="img" aria-label="Balkendiagramm Niederschlags-Jahressummen"></canvas>
 </div>
 
 <div class="card">
   <h2>Kenntage pro Jahr (letzte 20 Jahre)</h2>
-  <canvas id="chartK" width="900" height="220"></canvas>
+  <canvas id="chartK" width="900" height="220" role="img" aria-label="Balkendiagramm Kenntage pro Jahr"></canvas>
   <p class="muted">Heiß ≥30 °C · Sommer ≥25 °C · Frost (Min &lt;0 °C) · Eis (Max &lt;0 °C).</p>
 </div>
 
@@ -199,7 +201,8 @@ function fmtVal(p,v){
 function setProgress(pct,label){
   const pr=document.getElementById('prog'),bar=document.getElementById('bar');
   pr.classList.add('on');pr.classList.remove('busy');
-  bar.style.width=Math.max(0,Math.min(100,pct))+'%';
+  const v=Math.max(0,Math.min(100,Math.round(pct)));
+  bar.style.width=v+'%';pr.setAttribute('aria-valuenow',v);
   if(label!=null)msg(label);
 }
 function busyBar(label){
@@ -407,13 +410,13 @@ async function loadStats(){
     // Klartext-Summary: Normal + neuestes volles Jahr + Heizgradtage
     const full=lastYearly.filter(y=>y.t_mean!=null&&y.days>=300);
     const newest=full.length?full[full.length-1]:lastYearly[lastYearly.length-1];
-    let sum='Klimanormal 1991–2020: '+(norm!=null?norm.toFixed(1)+' °C':'–');
-    if(lastNormal&&lastNormal.precip_year!=null)sum+=' / '+Math.round(lastNormal.precip_year)+' mm pro Jahr';
+    let sum='Klimanormal 1991–2020: '+(norm!=null?norm.toFixed(1).replace('.',',')+' °C':'–');
+    if(lastNormal&&lastNormal.precip_year!=null)sum+=' / '+deInt(lastNormal.precip_year)+' mm pro Jahr';
     if(newest&&newest.t_mean!=null&&norm!=null){
       const a=newest.t_mean-norm;
-      sum+=' · '+newest.year+': '+(a>=0?'+':'')+a.toFixed(1)+' °C '+(a>=0?'wärmer':'kälter')+' als normal';
+      sum+=' · '+newest.year+': '+(a>=0?'+':'')+a.toFixed(1).replace('.',',')+' °C '+(a>=0?'wärmer':'kälter')+' als normal';
     }
-    if(newest&&newest.heating_degree_days!=null)sum+=' · Heizgradtage '+newest.year+': '+Math.round(newest.heating_degree_days).toLocaleString('de-DE');
+    if(newest&&newest.heating_degree_days!=null)sum+=' · Heizgradtage '+newest.year+': '+deInt(newest.heating_degree_days);
     document.getElementById('statsSummary').textContent=sum+'.';
     // Jahrestabelle mit Anomalie-Färbung
     const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
@@ -424,15 +427,15 @@ async function loadStats(){
       const tdA=document.createElement('td');
       if(y.t_mean!=null&&norm!=null){
         const a=y.t_mean-norm;
-        tdA.textContent=(a>=0?'+':'')+a.toFixed(1);
+        tdA.textContent=(a>=0?'+':'')+a.toFixed(1).replace('.',',');
         tdA.style.color=a>=0.5?'#c0392b':a<=-0.5?'#2471a3':'';
         tdA.style.fontWeight='600';
       }
       tr.appendChild(tdA);
       [f(y.t_max_mean),f(y.t_min_mean),f(y.t_max_abs),f(y.t_min_abs),
-       y.precip_sum!=null?Math.round(y.precip_sum):'',
+       deInt(y.precip_sum),
        y.hot_days,y.summer_days,y.frost_days,y.ice_days,
-       y.heating_degree_days!=null?Math.round(y.heating_degree_days).toLocaleString('de-DE'):'',
+       deInt(y.heating_degree_days),
        y.days
       ].forEach(v=>tr.appendChild(mkTd(v,false)));
       tb.appendChild(tr);
@@ -443,7 +446,7 @@ async function loadStats(){
       const tr=document.createElement('tr');
       tr.appendChild(mkTd(m.ym,true));
       tr.appendChild(mkTd(f(m.t_mean),false));
-      tr.appendChild(mkTd(m.precip_sum!=null?Math.round(m.precip_sum):'',false));
+      tr.appendChild(mkTd(deInt(m.precip_sum),false));
       mt.appendChild(tr);
     });
     if(!(d.monthly_recent||[]).length)mt.innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
@@ -468,7 +471,8 @@ function downloadCSV(){
   setTimeout(()=>URL.revokeObjectURL(a.href),5000);
 }
 function num(v){return v==null?'':(Math.round(v*100)/100);}
-function f(v){return v==null?'':Number(v).toFixed(1);}
+function f(v){return v==null?'':Number(v).toFixed(1).replace('.',',');}
+function deInt(v){return v==null?'':Number(v).toLocaleString('de-DE',{maximumFractionDigits:0});}
 function msg(t){document.getElementById('msg').textContent=t;}
 function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
 function drawTemp(yearly,norm){
@@ -489,11 +493,11 @@ function drawTemp(yearly,norm){
   if(norm!=null&&norm>min&&norm<max){
     x.strokeStyle=fg;x.setLineDash([6,4]);x.beginPath();
     x.moveTo(40,py(norm));x.lineTo(c.width-10,py(norm));x.stroke();x.setLineDash([]);
-    x.fillText('Normal 1991–2020: '+norm.toFixed(1)+' °C',44,py(norm)-6);
+    x.fillText('Normal 1991–2020: '+norm.toFixed(1).replace('.',',')+' °C',44,py(norm)-6);
   }
   x.fillStyle=fg;
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-12);});
-  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',44,22);
+  x.fillText(min.toFixed(1).replace('.',',')+'°C … '+max.toFixed(1).replace('.',',')+'°C',44,22);
 }
 function drawPrecip(yearly){
   const c=document.getElementById('chartP'),x=c.getContext('2d');
@@ -513,7 +517,7 @@ function drawPrecip(yearly){
   x.fillStyle=fg;
   x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,40+i*(c.width-60)/vals.length,c.height-12);});
-  x.fillText('max '+Math.round(pmax)+' mm/Jahr',44,22);
+  x.fillText('max '+deInt(pmax)+' mm/Jahr',44,22);
 }
 function drawKenn(yearly){
   const c=document.getElementById('chartK'),x=c.getContext('2d');
@@ -535,7 +539,7 @@ function drawKenn(yearly){
   x.fillStyle=fg;
   x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,40+i*gw,c.height-12);});
-  x.fillText('max '+kmax+' Tage',44,22);
+  x.fillText('max '+deInt(kmax)+' Tage',44,22);
 }
 // Start: ?plz=…&station=… auswerten (teilbarer Link), sonst Standard-PLZ
 (function init(){
