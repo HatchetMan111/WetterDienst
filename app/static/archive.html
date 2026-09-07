@@ -109,8 +109,16 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
     <label>Station <select id="station"></select></label>
     <label>von <input id="from" value="1991-01-01" size="10"></label>
     <label>bis <input id="to" value="" size="10" placeholder="YYYY-MM-DD"></label>
-    <button class="primary" onclick="loadHistory()">Historie laden + archivieren</button>
+    <button class="primary" onclick="loadHistory()">Fehlendes laden + archivieren</button>
     <button class="ghost" onclick="loadStats()">Nur Auswertung</button>
+  </div>
+  <div class="row">
+    <span class="muted">Zeitraum:</span>
+    <button class="ghost" onclick="setRange(1)">1 Jahr</button>
+    <button class="ghost" onclick="setRange(5)">5 Jahre</button>
+    <button class="ghost" onclick="setRange(10)">10 Jahre</button>
+    <button class="ghost" onclick="setRange(30)">30 Jahre</button>
+    <button class="ghost" onclick="setRange(0)">Alles ab 1991</button>
   </div>
   <div id="msg" class="muted" style="margin-top:8px"></div>
 </div>
@@ -119,6 +127,17 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
   <h2>Jahresmittel Temperatur</h2>
   <div id="statsSummary" class="muted" style="margin-bottom:10px"></div>
   <canvas id="chart" width="900" height="280"></canvas>
+</div>
+
+<div class="card">
+  <h2>Niederschlag Jahressumme</h2>
+  <canvas id="chartP" width="900" height="220"></canvas>
+</div>
+
+<div class="card">
+  <h2>Kenntage pro Jahr (letzte 20 Jahre)</h2>
+  <canvas id="chartK" width="900" height="220"></canvas>
+  <p class="muted">Heiß ≥30 °C · Sommer ≥25 °C · Frost (Min &lt;0 °C) · Eis (Max &lt;0 °C).</p>
 </div>
 
 <div class="card">
@@ -201,7 +220,17 @@ async function lookup(preselect){
     shareURL();
     sel.onchange=shareURL;
     loadCurrent(d.geo.lat,d.geo.lon,d.geo.display_name);
+    loadStats();  // vorhandenes Archiv sofort zeigen (oder CTA, falls leer)
   }catch(e){msg('Fehler: '+e.message);}
+}
+
+// Zeitraum-Preset: Fenster setzen + direkt fehlende Jahre laden
+function setRange(n){
+  const today=new Date().toISOString().slice(0,10);
+  const y=parseInt(today.slice(0,4));
+  document.getElementById('to').value=today;
+  document.getElementById('from').value=(n===0?'1991-01-01':(y-n+1)+'-01-01');
+  loadHistory();
 }
 
 // Abgeleiteter Wetterzustand aus den neuesten Messwerten (Näherung, kein Modell)
@@ -271,19 +300,41 @@ async function loadHistory(){
   const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
   const from=document.getElementById('from').value||'1991-01-01';
   const to=document.getElementById('to').value||new Date().toISOString().slice(0,10);
+  const y0=parseInt(from.slice(0,4)),cy=parseInt(new Date().toISOString().slice(0,4));
+  const y1=Math.min(parseInt(to.slice(0,4)),cy);
   setBusy(true);
   try{
-    // in 10-Jahres-Fenstern laden (Backend-Limit + 2-GB-LXC schonen)
-    const y0=parseInt(from.slice(0,4)),y1=parseInt(to.slice(0,4));
-    const total=Math.ceil((y1-y0+1)/10);
-    let n=0;
-    for(let y=y0;y<=y1;y+=10){
-      // Datumsstrings im Format YYYY-MM-DD lassen sich lexikografisch vergleichen
-      const lo=y+'-01-01',hi=(Math.min(y+9,y1))+'-12-31';
-      const s=from>lo?from:lo,e=to<hi?to:hi;
-      msg('Fenster '+s+'…'+e+' … ('+(++n)+' von '+total+')');
-      await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
+    // 1) Archivstand holen (schnell, lokal) – volle Jahre (>=360 Tage) überspringen
+    let have={};
+    try{
+      const s=await j('/archive/stats?station_id='+encodeURIComponent(sid));
+      (s.yearly||[]).forEach(y=>{have[String(y.year)]=y.days||0;});
+    }catch(e){/* leeres/defektes Archiv -> alles laden */}
+    const missing=[];
+    for(let y=y0;y<=y1;y++){
+      const days=have[String(y)]||0;
+      // Volle Jahre (>=360 Tage) überspringen, laufendes Jahr immer frisch laden
+      if(y===cy||days<360)missing.push(y);
     }
+    if(!missing.length){
+      msg('Alles im Fenster '+y0+'…'+y1+' bereits archiviert – zeige Auswertung.');
+      await loadStats();
+      return;
+    }
+    // 2) Fehlende Jahre in 5er-Fenstern laden (Backend-Limit 10, 2-GB-LXC schonen)
+    const wins=[];
+    for(let i=0;i<missing.length;i+=5)wins.push([missing[i],missing[Math.min(i+4,missing.length-1)]]);
+    msg(missing.length+' von '+(y1-y0+1)+' Jahren fehlen – lade '+wins.length+' Fenster …');
+    const failed=[];
+    let n=0;
+    for(const [a,b] of wins){
+      const s=(a===y0?from:a+'-01-01'),e=(b===y1?to:b+'-12-31');
+      msg('Fenster '+s+'…'+e+' … ('+(++n)+' von '+wins.length+')');
+      try{
+        await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
+      }catch(e){failed.push(s+'…'+e);}
+    }
+    if(failed.length)msg('Fertig mit Fehlern bei: '+failed.join(', ')+' – Auswertung zeigt den Rest.');
     await loadStats();
   }catch(e){msg('Fehler: '+e.message);}
   finally{setBusy(false);}
@@ -296,10 +347,10 @@ async function loadStats(){
     const d=await j('/archive/stats?station_id='+encodeURIComponent(sid));
     lastYearly=d.yearly||[];lastNormal=d.normal_1991_2020||null;lastSid=sid;
     if(!lastYearly.length){
-      msg('Noch nichts im Archiv für Station '+sid+' – klicke „Historie laden + archivieren“.');
+      msg('Noch nichts im Archiv für Station '+sid+' – Zeitraum oben wählen (z.B. „10 Jahre“), der Rest lädt von allein.');
       document.querySelector('#tbl tbody').innerHTML='';
       document.getElementById('statsSummary').textContent='';
-      draw([]);
+      drawTemp([],null);drawPrecip([]);drawKenn([]);
       return;
     }
     msg('Archiv: '+d.archived_rows+' Messwerte, '+d.archived_from+'…'+d.archived_to+'.');
@@ -347,7 +398,7 @@ async function loadStats(){
       mt.appendChild(tr);
     });
     if(!(d.monthly_recent||[]).length)mt.innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
-    draw(lastYearly);
+    drawTemp(lastYearly,norm);drawPrecip(lastYearly);drawKenn(lastYearly);
   }catch(e){msg('Fehler: '+e.message);}
   finally{setBusy(false);}
 }
@@ -371,30 +422,71 @@ function num(v){return v==null?'':(Math.round(v*100)/100);}
 function f(v){return v==null?'':Number(v).toFixed(1);}
 function msg(t){document.getElementById('msg').textContent=t;}
 function cssVar(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim();}
-function draw(yearly){
+function drawTemp(yearly,norm){
   const c=document.getElementById('chart'),x=c.getContext('2d');
   const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd',acc=cssVar('--primary')||'#2f6fed';
   x.clearRect(0,0,c.width,c.height);
   const vals=yearly.filter(y=>y.t_mean!=null);
   x.fillStyle=fg;
-  if(!vals.length){x.fillText('noch keine Daten – erst Historie laden',20,40);return;}
+  if(!vals.length){x.fillText('noch keine Daten – Zeitraum oben wählen, lädt von allein',20,40);return;}
   const min=Math.min(...vals.map(y=>y.t_mean))-1,max=Math.max(...vals.map(y=>y.t_mean))+1;
   const px=i=>40+i*(c.width-60)/Math.max(1,vals.length-1);
   const py=v=>c.height-30-(v-min)/(max-min)*(c.height-60);
   x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
-  // Niederschlagsbalken (skaliert, max 40% der Höhe) hinter der Temperaturlinie
-  const pmax=Math.max(1,...vals.map(y=>y.precip_sum||0));
-  x.fillStyle='rgba(47,111,237,0.28)';
-  vals.forEach((y,i)=>{
-    const h=((y.precip_sum||0)/pmax)*(c.height-60)*0.4;
-    x.fillRect(px(i)-3,c.height-30-h,6,h);
-  });
   x.strokeStyle=acc;x.lineWidth=2.5;x.beginPath();
   vals.forEach((y,i)=>{i?x.lineTo(px(i),py(y.t_mean)):x.moveTo(px(i),py(y.t_mean));});
   x.stroke();x.lineWidth=1;
+  // Klimanormal als gestrichelte Referenzlinie
+  if(norm!=null&&norm>min&&norm<max){
+    x.strokeStyle=fg;x.setLineDash([6,4]);x.beginPath();
+    x.moveTo(40,py(norm));x.lineTo(c.width-10,py(norm));x.stroke();x.setLineDash([]);
+    x.fillText('Normal 1991–2020: '+norm.toFixed(1)+' °C',44,py(norm)-6);
+  }
   x.fillStyle=fg;
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,px(i)-10,c.height-12);});
-  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C · Balken: Niederschlag (max '+Math.round(pmax)+' mm)',44,22);
+  x.fillText(min.toFixed(1)+'°C … '+max.toFixed(1)+'°C',44,22);
+}
+function drawPrecip(yearly){
+  const c=document.getElementById('chartP'),x=c.getContext('2d');
+  const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd';
+  x.clearRect(0,0,c.width,c.height);
+  const vals=yearly.filter(y=>y.precip_sum!=null);
+  x.fillStyle=fg;
+  if(!vals.length){x.fillText('noch keine Daten',20,30);return;}
+  const pmax=Math.max(1,...vals.map(y=>y.precip_sum));
+  const bw=Math.max(2,(c.width-60)/vals.length-3);
+  x.fillStyle='rgba(47,111,237,0.65)';
+  vals.forEach((y,i)=>{
+    const h=(y.precip_sum/pmax)*(c.height-60);
+    const bx=40+i*(c.width-60)/vals.length;
+    x.fillRect(bx,c.height-30-h,bw,h);
+  });
+  x.fillStyle=fg;
+  x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
+  vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,40+i*(c.width-60)/vals.length,c.height-12);});
+  x.fillText('max '+Math.round(pmax)+' mm/Jahr',44,22);
+}
+function drawKenn(yearly){
+  const c=document.getElementById('chartK'),x=c.getContext('2d');
+  const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd';
+  x.clearRect(0,0,c.width,c.height);
+  const vals=yearly.slice(-20);
+  x.fillStyle=fg;
+  if(!vals.length){x.fillText('noch keine Daten',20,30);return;}
+  const keys=[['hot_days','#c0392b'],['summer_days','#e67e22'],['frost_days','#2471a3'],['ice_days','#7fb3d5']];
+  const kmax=Math.max(1,...vals.flatMap(y=>keys.map(([k])=>y[k]||0)));
+  const gw=(c.width-60)/vals.length,bw=Math.min(14,gw/keys.length-2);
+  vals.forEach((y,i)=>{
+    keys.forEach(([k,col],j)=>{
+      const h=((y[k]||0)/kmax)*(c.height-60);
+      x.fillStyle=col;
+      x.fillRect(40+i*gw+j*(bw+2),c.height-30-h,bw,h);
+    });
+  });
+  x.fillStyle=fg;
+  x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
+  vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,40+i*gw,c.height-12);});
+  x.fillText('max '+kmax+' Tage',44,22);
 }
 // Start: ?plz=…&station=… auswerten (teilbarer Link), sonst Standard-PLZ
 (function init(){
