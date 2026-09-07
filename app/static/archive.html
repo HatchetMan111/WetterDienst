@@ -147,6 +147,7 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
 <div class="card">
   <h2>Jahresmittel Temperatur</h2>
   <div id="statsSummary" class="muted" style="margin-bottom:10px"></div>
+  <div id="paramsLine" class="muted" style="margin-bottom:10px"></div>
   <div id="emptyCta" style="display:none;margin-bottom:10px">
     <span class="muted">Noch keine Daten im Archiv – lege direkt los: </span>
     <button class="primary" onclick="setRange(10)">Letzte 10 Jahre laden</button>
@@ -160,9 +161,20 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
 </div>
 
 <div class="card">
+  <h2>Jahresverlauf: letzte 12 Monate gegen Klimanormal</h2>
+  <canvas id="chartS" width="900" height="220" role="img" aria-label="Monatstemperaturen gegen Normalwerte"></canvas>
+  <p class="muted">Durchgezogen: gemessen (letzte 12 Monate) · gestrichelt: Normal 1991–2020.</p>
+</div>
+
+<div class="card">
   <h2>Kenntage pro Jahr (letzte 20 Jahre)</h2>
   <canvas id="chartK" width="900" height="220" role="img" aria-label="Balkendiagramm Kenntage pro Jahr"></canvas>
   <p class="muted">Heiß ≥30 °C · Sommer ≥25 °C · Frost (Min &lt;0 °C) · Eis (Max &lt;0 °C).</p>
+</div>
+
+<div class="card">
+  <h2>Allzeit-Rekorde der Station</h2>
+  <div class="grid" id="records"> <div class="muted">Noch keine Auswertung geladen.</div></div>
 </div>
 
 <div class="card">
@@ -428,7 +440,9 @@ async function loadStats(){
       document.getElementById('statsSummary').textContent='';
       document.getElementById('emptyCta').style.display='block';
       setStep(3);
-      drawTemp([],null);drawPrecip([]);drawKenn([]);
+      drawTemp([],null);drawPrecip([]);drawKenn([]);drawSeason([],[]);
+      document.getElementById('records').innerHTML='<div class="muted">Noch keine Auswertung geladen.</div>';
+      document.querySelector('#mtbl tbody').innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
       return;
     }
     document.getElementById('emptyCta').style.display='none';
@@ -446,6 +460,12 @@ async function loadStats(){
     }
     if(newest&&newest.heating_degree_days!=null)sum+=' · Heizgradtage '+newest.year+': '+deInt(newest.heating_degree_days);
     document.getElementById('statsSummary').textContent=sum+'.';
+    // Diagnose: welche Messgrößen liegen vor? (erklärt z.B. leere Kenntage)
+    const haveP=d.parameters||[];
+    const needMaxMin=haveP.includes('temperature_air_max_2m')&&haveP.includes('temperature_air_min_2m');
+    let pl='Messgrößen im Archiv ('+haveP.length+'): '+(haveP.length?haveP.map(prettyParam).join(', '):'–');
+    if(haveP.length&&!needMaxMin)pl+=' · ⚠️ Tageshöchst/-tiefst fehlen – Kenntage und Rekorde unvollständig (längeren Zeitraum laden).';
+    document.getElementById('paramsLine').textContent=pl;
     // Jahrestabelle mit Anomalie-Färbung
     const tb=document.querySelector('#tbl tbody');tb.innerHTML='';
     lastYearly.forEach(y=>{
@@ -479,6 +499,8 @@ async function loadStats(){
     });
     if(!(d.monthly_recent||[]).length)mt.innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
     drawTemp(lastYearly,norm);drawPrecip(lastYearly);drawKenn(lastYearly);
+    drawSeason(d.monthly_recent||[],d.monthly_normals||[]);
+    loadRecords(sid);
   }catch(e){msg('Fehler: '+e.message);}
   finally{setBusy(false);hideBar();}
 }
@@ -547,6 +569,58 @@ function drawPrecip(yearly){
   vals.forEach((y,i)=>{if(i%Math.ceil(vals.length/10)===0)x.fillText(y.year,40+i*(c.width-60)/vals.length,c.height-12);});
   x.fillText('max '+deInt(pmax)+' mm/Jahr',44,22);
 }
+function drawSeason(recent,normals){
+  const c=document.getElementById('chartS'),x=c.getContext('2d');
+  const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd',acc=cssVar('--primary')||'#2f6fed';
+  x.clearRect(0,0,c.width,c.height);
+  const DE=['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
+  const vals=recent.slice().sort((a,b)=>String(a.ym).localeCompare(String(b.ym))).filter(r=>r.t_mean!=null);
+  x.fillStyle=fg;
+  if(!vals.length){x.fillText('noch keine Monatsdaten',20,30);return;}
+  const nmap={};normals.forEach(n=>{nmap[n.m]=n.t_mean;});
+  const all=vals.map(r=>r.t_mean).concat(vals.map(r=>nmap[String(r.ym).slice(5)]).filter(v=>v!=null));
+  const min=Math.min(...all)-1,max=Math.max(...all)+1;
+  const px=i=>40+i*(c.width-60)/Math.max(1,vals.length-1);
+  const py=v=>c.height-30-(v-min)/(max-min)*(c.height-60);
+  x.strokeStyle=grid;x.beginPath();x.moveTo(40,10);x.lineTo(40,c.height-30);x.lineTo(c.width-10,c.height-30);x.stroke();
+  // Normal (gestrichelt)
+  x.strokeStyle=fg;x.setLineDash([6,4]);x.beginPath();
+  let started=false;
+  vals.forEach((r,i)=>{const nv=nmap[String(r.ym).slice(5)];if(nv==null)return;started?x.lineTo(px(i),py(nv)):x.moveTo(px(i),py(nv));started=true;});
+  x.stroke();x.setLineDash([]);
+  // Gemessen
+  x.strokeStyle=acc;x.lineWidth=2.5;x.beginPath();
+  vals.forEach((r,i)=>{i?x.lineTo(px(i),py(r.t_mean)):x.moveTo(px(i),py(r.t_mean));});
+  x.stroke();x.lineWidth=1;
+  x.fillStyle=fg;
+  vals.forEach((r,i)=>{
+    const m=parseInt(String(r.ym).slice(5),10);
+    x.fillText(DE[m-1]+" '"+String(r.ym).slice(2,4),px(i)-12,c.height-12);
+  });
+}
+async function loadRecords(sid){
+  const box=document.getElementById('records');
+  try{
+    const r=await j('/archive/records?station_id='+encodeURIComponent(sid));
+    const has=r.hottest_days.length||r.coldest_days.length||r.wettest_days.length;
+    if(!has){box.innerHTML='<div class="muted">Keine Rekordwerte – erst Zeitraum laden.</div>';return;}
+    box.innerHTML='';
+    const top=(t,valStr)=>{const d=document.createElement('div');d.className='tile';
+      d.innerHTML='<div class="k"></div><div class="v"></div>';
+      d.querySelector('.k').textContent=t;d.querySelector('.v').textContent=valStr;box.appendChild(d);};
+    if(r.hottest_days[0])top('🔥 Heißester Tag · '+r.hottest_days[0].date,f(r.hottest_days[0].value)+' °C');
+    if(r.coldest_days[0])top('❄️ Kältester Tag · '+r.coldest_days[0].date,f(r.coldest_days[0].value)+' °C');
+    if(r.wettest_days[0])top('🌧️ Nassester Tag · '+r.wettest_days[0].date,deInt(r.wettest_days[0].value)+' mm');
+    const list=(t,arr,unit)=>{const d=document.createElement('div');d.className='tile';
+      d.innerHTML='<div class="k"></div><div class="v" style="font-size:.85rem;font-weight:400"></div>';
+      d.querySelector('.k').textContent=t;
+      d.querySelector('.v').textContent=arr.map(e=>e.date+': '+(unit==='mm'?deInt(e.value):f(e.value)+' °C')).join(' · ')||'–';
+      box.appendChild(d);};
+    list('Top 5 heißeste Tage',r.hottest_days,'°C');
+    list('Top 5 kälteste Tage',r.coldest_days,'°C');
+    list('Top 5 nasseste Tage',r.wettest_days,'mm');
+  }catch(e){box.innerHTML='<div class="muted">Rekorde derzeit nicht abrufbar.</div>';}
+}
 function drawKenn(yearly){
   const c=document.getElementById('chartK'),x=c.getContext('2d');
   const fg=cssVar('--on-surface')||'#888',grid=cssVar('--outline')||'#ddd';
@@ -555,6 +629,8 @@ function drawKenn(yearly){
   x.fillStyle=fg;
   if(!vals.length){x.fillText('noch keine Daten',20,30);return;}
   const keys=[['hot_days','#c0392b'],['summer_days','#e67e22'],['frost_days','#2471a3'],['ice_days','#7fb3d5']];
+  const total=vals.reduce((s,y)=>s+keys.reduce((a,[k])=>a+(y[k]||0),0),0);
+  if(!total){x.fillText('keine Kenntage-Werte – Tageshöchst/-tiefst fehlen im Archiv (Messgrößen oben prüfen)',20,30);return;}
   const kmax=Math.max(1,...vals.flatMap(y=>keys.map(([k])=>y[k]||0)));
   const gw=(c.width-60)/vals.length,bw=Math.min(14,gw/keys.length-2);
   vals.forEach((y,i)=>{

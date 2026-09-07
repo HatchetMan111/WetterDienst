@@ -263,6 +263,7 @@ def root() -> dict:
             "/archive/lookup?plz",
             "/archive/history?station_id&start_date&end_date",
             "/archive/stats?station_id",
+            "/archive/records?station_id",
             "/archiv",
         ],
         "native_wetterdienst_restapi": "http://<host>:3000/api (siehe wetterdienst-Doku)",
@@ -655,6 +656,23 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
     count = con.execute(
         "SELECT COUNT(*), MIN(date), MAX(date) FROM dwd_daily WHERE station_id=?", [station_id]
     ).fetchone()
+    params = [
+        r[0]
+        for r in con.execute(
+            "SELECT DISTINCT parameter FROM dwd_daily WHERE station_id=? ORDER BY 1",
+            [station_id],
+        ).fetchall()
+    ]
+    normals_m = con.execute(
+        """SELECT strftime(date,'%m') AS m,
+             AVG(CASE WHEN parameter='temperature_air_mean_2m' THEN value END) AS t_mean,
+             SUM(CASE WHEN parameter='precipitation_height' THEN value ELSE 0 END)
+               / NULLIF(COUNT(DISTINCT strftime(date,'%Y')),0) AS precip_month
+           FROM dwd_daily WHERE station_id=? AND date>='1991-01-01' AND date<'2021-01-01'
+           GROUP BY 1 ORDER BY 1""",
+        [station_id],
+    ).fetchall()
+    nmcols = [d[0] for d in con.description]
     con.close()
     return JSONResponse(
         {
@@ -662,14 +680,41 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
             "archived_rows": count[0],
             "archived_from": str(count[1]) if count[1] else None,
             "archived_to": str(count[2]) if count[2] else None,
+            "parameters": params,
             "normal_1991_2020": {
                 "t_mean": round(normal[0], 2) if normal[0] is not None else None,
                 "precip_year": round(normal[1], 1) if normal[1] is not None else None,
             },
+            "monthly_normals": [dict(zip(nmcols, r)) for r in normals_m],
             "yearly": [dict(zip(cols, r)) for r in yearly],
             "monthly_recent": [dict(zip(mcols, r)) for r in monthly],
         }
     )
+
+
+@app.get("/archive/records")
+def archive_records(station_id: str = Query(..., min_length=3)) -> JSONResponse:
+    """Allzeit-Rekorde einer Station aus dem Archiv: heißeste/kälteste Tage,
+    nasseste Tage (jeweils mit Datum)."""
+    con = _db()
+
+    def top(parameter: str, desc: bool, limit: int) -> list[dict]:
+        rows = con.execute(
+            f"""SELECT date, value FROM dwd_daily WHERE station_id=?
+                AND parameter=? AND value IS NOT NULL
+                ORDER BY value {'DESC' if desc else 'ASC'} LIMIT ?""",
+            [station_id, parameter, limit],
+        ).fetchall()
+        return [{"date": str(r[0])[:10], "value": r[1]} for r in rows]
+
+    out = {
+        "station_id": station_id,
+        "hottest_days": top("temperature_air_max_2m", True, 5),
+        "coldest_days": top("temperature_air_min_2m", False, 5),
+        "wettest_days": top("precipitation_height", True, 5),
+    }
+    con.close()
+    return JSONResponse(out)
 
 
 @app.get("/weather/radar")
