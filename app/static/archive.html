@@ -67,6 +67,12 @@ th:first-child,td:first-child{text-align:left}
 thead th{color:var(--on-surface-variant);font-weight:600}
 canvas{width:100%;height:280px;background:var(--surface-container-high);border-radius:var(--radius-s)}
 .muted{color:var(--on-surface-variant);font-size:.9rem}
+button:disabled{opacity:.45;cursor:wait}
+.progress{height:10px;background:var(--surface-container-high);border-radius:999px;overflow:hidden;margin-top:8px;display:none}
+.progress.on{display:block}
+#bar{height:100%;width:0;background:var(--primary);border-radius:999px;transition:width .3s}
+.progress.busy #bar{width:100%;opacity:.55;animation:pulse 1.2s infinite ease-in-out}
+@keyframes pulse{0%,100%{opacity:.25}50%{opacity:.7}}
 footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-align:center}
 @media(max-width:600px){.hero .temp{font-size:3.2rem}}
 </style>
@@ -109,9 +115,10 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
     <label>Station <select id="station"></select></label>
     <label>von <input id="from" value="1991-01-01" size="10"></label>
     <label>bis <input id="to" value="" size="10" placeholder="YYYY-MM-DD"></label>
-    <button class="primary" onclick="loadHistory()">Fehlendes laden + archivieren</button>
-    <button class="ghost" onclick="loadStats()">Nur Auswertung</button>
+    <button class="primary" onclick="loadHistory()">📥 Zeitraum laden</button>
+    <button class="ghost" onclick="loadStats()">📊 Gespeichertes anzeigen</button>
   </div>
+  <p class="muted">📥 <b>Zeitraum laden</b> holt fehlende Jahre vom DWD ins Archiv (erster Abruf dauert, Fortschritt unten). 📊 <b>Gespeichertes anzeigen</b> liest nur das lokale Archiv (sofort, ohne Internet-Abruf).</p>
   <div class="row">
     <span class="muted">Zeitraum:</span>
     <button class="ghost" onclick="setRange(1)">1 Jahr</button>
@@ -121,6 +128,7 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
     <button class="ghost" onclick="setRange(0)">Alles ab 1991</button>
   </div>
   <div id="msg" class="muted" style="margin-top:8px"></div>
+  <div class="progress" id="prog"><div id="bar"></div></div>
 </div>
 
 <div class="card">
@@ -172,7 +180,7 @@ try{applyTheme(localStorage.getItem('wd-theme')||'auto');}catch(e){}
 const LABELS={
   temperature_air_mean_2m:['Mitteltemp','°C'],temperature_air_max_2m:['Max','°C'],
   temperature_air_min_2m:['Min','°C'],precipitation_height:['Niederschlag','mm'],
-  wind_speed:['Wind','m/s'],relative_humidity:['Luftfeuchte','%'],
+  wind_speed:['Wind','m/s'],relative_humidity:['Luftfeuchte','%'],humidity:['Luftfeuchte','%'],
   pressure_air_site:['Luftdruck','hPa'],pressure_air_sea_level:['Luftdruck (NN)','hPa'],
   sunshine_duration:['Sonne','min'],cloud_cover_total:['Wolken','%'],
   temperature_dew_point_mean_2m:['Taupunkt','°C']
@@ -181,9 +189,27 @@ function prettyParam(p){return (LABELS[p]?LABELS[p][0]:p.replace(/_/g,' ').repla
 function unitOf(p){return LABELS[p]?LABELS[p][1]:'';}
 function fmtVal(p,v){
   if(v==null)return '–';
-  if(p==='precipitation_height')return (Math.round(v*10)/10)+' '+unitOf(p);
+  // DWD liefert manche Anteile als Bruch (0–1) statt Prozent, Wolken in Achteln (0–8)
+  if((p==='humidity'||p==='relative_humidity')&&v<=1)v=v*100;
+  if(p==='cloud_cover_total'&&v<=8)v=v*12.5;
   if(typeof v==='number')return (Math.round(v*10)/10)+' '+unitOf(p);
   return v+' '+unitOf(p);
+}
+// Ladebalken: determiniert (Prozent) oder pulsierend (unbekannte Dauer)
+function setProgress(pct,label){
+  const pr=document.getElementById('prog'),bar=document.getElementById('bar');
+  pr.classList.add('on');pr.classList.remove('busy');
+  bar.style.width=Math.max(0,Math.min(100,pct))+'%';
+  if(label!=null)msg(label);
+}
+function busyBar(label){
+  const pr=document.getElementById('prog');
+  pr.classList.add('on','busy');
+  if(label!=null)msg(label);
+}
+function hideBar(){
+  const pr=document.getElementById('prog'),bar=document.getElementById('bar');
+  pr.classList.remove('on','busy');bar.style.width='0';
 }
 
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json();}
@@ -202,26 +228,41 @@ function shareURL(){
     history.replaceState(null,'','?'+p.toString());
   }catch(e){}
 }
+let stationCoords={};
+// Kopfzeile folgt immer der gewählten Station (nicht nur der PLZ-Nähe)
+function updateHeroFromSelect(){
+  const sel=document.getElementById('station');
+  const opt=sel.options[sel.selectedIndex];
+  if(opt&&opt.value)document.getElementById('heroPlace').textContent=opt.textContent.split('(')[0].trim();
+}
+function selectedStationCoords(fallback){
+  const sid=document.getElementById('station').value;
+  return (sid&&stationCoords[sid])||fallback;
+}
 async function lookup(preselect){
   const plz=document.getElementById('plz').value.trim();
-  msg('suche '+plz+' …');
+  busyBar('suche '+plz+' …');
   try{
     const d=await j('/archive/lookup?plz='+encodeURIComponent(plz));
     document.getElementById('geo').textContent=d.geo.display_name||(d.geo.lat+','+d.geo.lon);
-    const sel=document.getElementById('station');sel.innerHTML='';
+    const sel=document.getElementById('station');sel.innerHTML='';stationCoords={};
+    if(!(d.stations||[]).length)throw new Error('keine DWD-Station im Umkreis gefunden – andere PLZ versuchen');
     d.stations.forEach((s,i)=>{
       const o=document.createElement('option');
       o.value=s.station_id;
       o.textContent=(s.station_id+' – '+s.name+(s.height?' · '+Math.round(s.height)+' m':'')+' ('+s.state+')');
       if((preselect&&s.station_id===preselect)||(!preselect&&i===0))o.selected=true;
       sel.appendChild(o);
+      if(s.latitude!=null&&s.longitude!=null)stationCoords[s.station_id]={lat:s.latitude,lon:s.longitude};
     });
-    msg(d.stations.length+' Stationen gefunden.');
+    msg(d.stations.length+' Stationen gefunden – Auswertung läuft …');
     shareURL();
-    sel.onchange=shareURL;
-    loadCurrent(d.geo.lat,d.geo.lon,d.geo.display_name);
-    loadStats();  // vorhandenes Archiv sofort zeigen (oder CTA, falls leer)
-  }catch(e){msg('Fehler: '+e.message);}
+    sel.onchange=()=>{shareURL();updateHeroFromSelect();loadStats();};
+    updateHeroFromSelect();
+    const sc=selectedStationCoords(d.geo);
+    loadCurrent(sc.lat,sc.lon,d.geo.display_name);
+    loadStats();
+  }catch(e){hideBar();msg('Fehler: '+e.message+' – PLZ prüfen oder erneut versuchen.');}
 }
 
 // Zeitraum-Preset: Fenster setzen + direkt fehlende Jahre laden
@@ -263,7 +304,13 @@ async function loadCurrent(lat,lon,label){
     document.getElementById('heroSub').textContent=condition(latest)+' · '+
       (st.name?st.name+' ('+d.station_id+') ':'')+
       (mx||mn?('Max '+(mx?fmtVal(mx.parameter,mx.value):'–')+' / Min '+(mn?fmtVal(mn.parameter,mn.value):'–')):'');
-    document.getElementById('heroMeta').textContent=tMean?('Stand: '+String(tMean.date).replace('T',' ').slice(0,16)+' UTC · Quelle: DWD'):'';
+    let berlin='';
+    if(tMean){
+      try{
+        berlin=new Date(tMean.date).toLocaleString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+' Uhr';
+      }catch(e){berlin=String(tMean.date).replace('T',' ').slice(0,16)+' UTC';}
+    }
+    document.getElementById('heroMeta').textContent=tMean?('Stand: '+berlin+' · Quelle: DWD'):'';
     // Kacheln: alle Parameter außer den Hero-Werten, max 8
     const skip=new Set(['temperature_air_mean_2m']);
     const tiles=document.getElementById('tiles');tiles.innerHTML='';
@@ -329,20 +376,22 @@ async function loadHistory(){
     let n=0;
     for(const [a,b] of wins){
       const s=(a===y0?from:a+'-01-01'),e=(b===y1?to:b+'-12-31');
-      msg('Fenster '+s+'…'+e+' … ('+(++n)+' von '+wins.length+')');
+      setProgress(n/wins.length*100,'Fenster '+s+'…'+e+' … ('+(n+1)+' von '+wins.length+')');
       try{
         await j('/archive/history?station_id='+encodeURIComponent(sid)+'&start_date='+s+'&end_date='+e+'&persist=true');
       }catch(e){failed.push(s+'…'+e);}
+      n++;
     }
+    setProgress(100,'Auswertung wird erstellt …');
     if(failed.length)msg('Fertig mit Fehlern bei: '+failed.join(', ')+' – Auswertung zeigt den Rest.');
     await loadStats();
   }catch(e){msg('Fehler: '+e.message);}
-  finally{setBusy(false);}
+  finally{setBusy(false);hideBar();}
 }
 let lastYearly=[],lastNormal=null,lastSid='';
 async function loadStats(){
   const sid=document.getElementById('station').value;if(!sid)return msg('erst Station suchen');
-  setBusy(true);
+  setBusy(true);busyBar('Auswertung wird geladen …');
   try{
     const d=await j('/archive/stats?station_id='+encodeURIComponent(sid));
     lastYearly=d.yearly||[];lastNormal=d.normal_1991_2020||null;lastSid=sid;
@@ -400,7 +449,7 @@ async function loadStats(){
     if(!(d.monthly_recent||[]).length)mt.innerHTML='<tr><td colspan="3" class="muted">Keine Monatsdaten.</td></tr>';
     drawTemp(lastYearly,norm);drawPrecip(lastYearly);drawKenn(lastYearly);
   }catch(e){msg('Fehler: '+e.message);}
-  finally{setBusy(false);}
+  finally{setBusy(false);hideBar();}
 }
 function mkTd(v,left){const td=document.createElement('td');td.textContent=v??'';if(left)td.style.textAlign='left';return td;}
 function downloadCSV(){
