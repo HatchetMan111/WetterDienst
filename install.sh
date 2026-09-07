@@ -8,12 +8,12 @@
 # freie ID gewählt (IP-Oktett folgt der ID, solange keine eigene IP gesetzt ist).
 # Vorhandenen Container per --update nur aktualisieren statt neu erstellen.
 #
-# Neuinstallation (Standardwerte: CT 120, 192.168.1.120/24):
+# Neuinstallation (Standard: nächste freie ID ab 120, Netzwerk per DHCP):
 #   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
 #
-# Mit eigenen Werten:
+# Mit eigenen Werten (statische IP statt DHCP):
 #   curl -fsSL https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh -o /tmp/wd-install.sh
-#   CTID=121 IPV4=192.168.1.121/24 GW=192.168.1.1 STORAGE=local-lvm bash /tmp/wd-install.sh
+#   CTID=121 IPV4=192.168.1.121/24 GW=192.168.1.1 STORAGE=local bash /tmp/wd-install.sh
 #
 # Bestehenden Container aktualisieren (App-Dateien neu einspielen + Restart):
 #   bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)" -- --update 120
@@ -39,7 +39,7 @@ CORES="${CORES:-2}"
 MEMORY="${MEMORY:-2048}"
 SWAP="${SWAP:-512}"
 BRIDGE="${BRIDGE:-vmbr0}"
-IPV4="${IPV4:-192.168.1.120/24}"
+IPV4="${IPV4:-dhcp}"  # Standard DHCP; statisch z.B. IPV4=192.168.1.120/24 GW=192.168.1.1
 GW="${GW:-192.168.1.1}"
 DNS="${DNS:-192.168.1.1 1.1.1.1}"
 UNPRIVILEGED="${UNPRIVILEGED:-1}"
@@ -101,9 +101,13 @@ container_ip() {
 }
 
 validate_config() {
-  info "Konfiguration: CT $CTID ($CT_HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · $IPV4 via $BRIDGE · GW $GW"
+  local net_label="$IPV4"
+  if [[ "$IPV4" != "dhcp" ]]; then net_label="$IPV4 via $BRIDGE · GW $GW"; else net_label="DHCP via $BRIDGE"; fi
+  info "Konfiguration: CT $CTID ($CT_HOSTNAME) · $CORES vCPU · ${MEMORY} MB RAM · $DISK_SIZE auf $STORAGE · Netz: $net_label"
   [[ "$CTID" =~ ^[0-9]+$ ]] || fail "CTID muss numerisch sein (aktuell: $CTID)."
-  [[ "$IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || fail "IPV4 muss CIDR-Format haben, z.B. 192.168.1.120/24 (aktuell: $IPV4)."
+  if [[ "$IPV4" != "dhcp" ]]; then
+    [[ "$IPV4" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] || fail "IPV4 muss 'dhcp' oder CIDR sein, z.B. 192.168.1.120/24 (aktuell: $IPV4)."
+  fi
   [[ -d "/sys/class/net/$BRIDGE" ]] || fail "Bridge '$BRIDGE' existiert nicht auf diesem Host."
   # Storage wird in create-lxc.sh inhaltsbewusst geprüft/gewählt (rootdir-fähig).
   ok "Konfiguration plausibel."

@@ -23,9 +23,11 @@ Proxmox-LXC (Debian 13, unprivileged). Alle Wetterdaten bleiben auf deinem Serve
 bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
 ```
 
-Ist CT 120 belegt, wird automatisch die nächste freie ID gewählt (IP-Oktett folgt der ID, solange keine eigene IP gesetzt ist).
+Ist CT 120 belegt, wird automatisch die nächste freie ID gewählt. Netzwerk läuft
+standardmäßig per **DHCP** (wie Community-Scripts) – statisch nur bei expliziter
+`IPV4` (plus `GW`). Explizit gesetzte IDs werden nie überschrieben.
 
-Mit eigenen Werten / bestehenden Container aktualisieren:
+Mit eigenen Werten / bestehenden Container aktualisieren (Beispiel statische IP):
 
 ```bash
 curl -fsSL https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh -o /tmp/wd-install.sh

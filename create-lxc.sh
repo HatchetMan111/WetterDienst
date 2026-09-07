@@ -15,7 +15,9 @@ else
 fi
 CTID="${CTID:-120}"
 IPV4_WAS_DEFAULT=0; [[ -n "${IPV4:-}" ]] || IPV4_WAS_DEFAULT=1
-IPV4="${IPV4:-192.168.1.120/24}"         # statisch anpassen
+# Standard: DHCP (wie Community-Scripts) – statisch nur bei expliziter IPV4,
+# z.B. IPV4=192.168.1.120/24 GW=192.168.1.1. Vermeidet falsches Subnetz/Gateway.
+IPV4="${IPV4:-dhcp}"
 # CT_HOSTNAME statt HOSTNAME: $HOSTNAME setzt bash automatisch auf den
 # Proxmox-Hostnamen (z.B. "Prox") und würde den Default übersteuern.
 CT_HOSTNAME="${CT_HOSTNAME:-wetterdienst}"
@@ -46,12 +48,7 @@ if pct status "$CTID" &>/dev/null; then
     echo "CT $CTID ist belegt – weiche auf nächste freie ID $NEWID aus."
     CTID="$NEWID"
     if [[ "$IPV4_WAS_DEFAULT" == "1" ]]; then
-      if [[ "$CTID" -le 254 ]]; then
-        IPV4="192.168.1.${CTID}/24"
-        echo "IP automatisch angepasst: $IPV4 (eigene IP per IPV4-Env setzbar)"
-      else
-        echo "WARNUNG: ID > 254 – IP $IPV4 beibehalten, ggf. Kollision prüfen!"
-      fi
+      echo "Netzwerk: DHCP (Standard) – keine IP-Anpassung nötig."
     else
       echo "Hinweis: konfigurierte IP $IPV4 beibehalten (war explizit gesetzt)."
     fi
@@ -109,6 +106,18 @@ if ! rootdir_storages | grep -qx "$STORAGE"; then
 fi
 ROOTFS_SIZE="${DISK_SIZE%G}"  # numerisch in GB – gilt für lvmthin, zfs und dir
 
+# Netzwerk: DHCP-Standard, statisch nur bei expliziter IPV4.
+# Bei DHCP liefert der Router IP+Gateway+DNS – keine statischen Werte setzen.
+NS_ARGS=()
+if [[ "$IPV4" == "dhcp" ]]; then
+  NET0="name=eth0,bridge=${BRIDGE},ip=dhcp,ip6=auto"
+  IP_LABEL="DHCP"
+else
+  NET0="name=eth0,bridge=${BRIDGE},ip=${IPV4},gw=${GW},ip6=auto"
+  NS_ARGS=(--nameserver "$DNS" --searchdomain "lan")
+  IP_LABEL="$IPV4"
+fi
+
 echo "Erstelle CT $CTID ($CT_HOSTNAME) auf $STORAGE ..."
 pct create "$CTID" "$TEMPLATE" \
   --hostname "$CT_HOSTNAME" \
@@ -116,9 +125,8 @@ pct create "$CTID" "$TEMPLATE" \
   --memory "$MEMORY" \
   --swap "$SWAP" \
   --rootfs "${STORAGE}:${ROOTFS_SIZE}" \
-  --net0 "name=eth0,bridge=${BRIDGE},ip=${IPV4},gw=${GW},ip6=auto" \
-  --nameserver "${DNS}" \
-  --searchdomain "lan" \
+  --net0 "$NET0" \
+  "${NS_ARGS[@]}" \
   --unprivileged "$UNPRIVILEGED" \
   --onboot "$AUTOSTART" \
   --start 1 \
@@ -145,11 +153,15 @@ if [[ "$NET_OK" != "1" ]]; then
   echo "Host-Firewall: $(pve-firewall status 2>/dev/null || echo '? (pve-firewall nicht abfragbar)')" >&2
   echo "CT Routen: $(pct exec "$CTID" -- ip route 2>/dev/null | tr '\n' '; ')" >&2
   echo "CT DNS: $(pct exec "$CTID" -- cat /etc/resolv.conf 2>/dev/null | grep -v '^[#;]' | grep -v '^[[:space:]]*$' | tr '\n' ' ')" >&2
-  if pct exec "$CTID" -- ping -c2 -W5 "$GW" >/dev/null 2>&1; then
-    echo "-> Gateway $GW ist vom CT erreichbar, Internet dahinter nicht: Router-Upstream oder Firewall (Proxmox/Router) prüfen." >&2
+  # Effektives Gateway aus der CT-Routentabelle (bei DHCP vom Router, sonst $GW)
+  CT_GW="$(pct exec "$CTID" -- ip route 2>/dev/null | awk '/^default /{print $3; exit}')"
+  if [[ -z "$CT_GW" ]]; then CT_GW="$GW"; fi
+  if pct exec "$CTID" -- ping -c2 -W5 "$CT_GW" >/dev/null 2>&1; then
+    echo "-> Gateway $CT_GW ist vom CT erreichbar, Internet dahinter nicht: Router-Upstream oder Firewall (Proxmox/Router) prüfen." >&2
   else
-    echo "-> Gateway $GW ist vom CT NICHT erreichbar: IP/Subnetz/Gateway passen nicht zum LAN, oder Firewall/VLAN blockiert." >&2
-    echo "   Passt $IPV4 zum LAN des Hosts (siehe Host $BRIDGE-Adresse oben)? Sonst IPV4/GW/BRIDGE per Env setzen." >&2
+    echo "-> Gateway $CT_GW ist vom CT NICHT erreichbar: IP/Subnetz/Gateway passen nicht zum LAN, oder Firewall/VLAN blockiert." >&2
+    echo "   CT-Adresse laut Config: $IP_LABEL – passt sie zum LAN des Hosts (siehe Host $BRIDGE-Adresse oben)?" >&2
+    echo "   Standard ist DHCP; für statisch: IPV4=... GW=... per Env setzen." >&2
   fi
   echo "Danach (kein Neuaufbau nötig): bash install.sh --update $CTID  (Setup fortsetzen)" >&2
   echo "  oder bei Neuaufbau: pct stop $CTID && pct destroy $CTID" >&2
@@ -164,7 +176,7 @@ fi
 echo "Netzwerk-Check OK."
 
 echo ""
-echo "Container läuft (CT $CTID, IP $IPV4). Nächster Schritt (Dateien in den CT kopieren + Setup starten):"
+echo "Container läuft (CT $CTID, IP $IP_LABEL). Nächster Schritt (Dateien in den CT kopieren + Setup starten):"
 echo "  pct push $CTID setup.sh /root/setup.sh"
 echo "  pct push $CTID app/weather_api.py /root/weather_api.py"
 echo "  pct exec $CTID -- bash /root/setup.sh"
