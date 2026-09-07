@@ -60,12 +60,15 @@ fi
 "$VENV/bin/pip" install -r "$APP_DIR/requirements.txt" || \
 "$VENV/bin/pip" install fastapi 'uvicorn[standard]' duckdb httpx python-dotenv
 # Alte CPUs ohne AVX2 (z.B. ältere Homelab-Xeons): Standard-Polars stirbt mit
-# "Illegal instruction" beim Import. Dann kompatiblen Build erzwingen
-# (ersetzt die Polars-Dateien 1:1, Version bleibt im wetterdienst-Fenster).
+# "Illegal instruction" beim Import. Upstream hat für 1.43+ keinen kompatiblen
+# Build mehr (rtcompat yanked, lts-cpu endet bei 1.33/1.34) – daher letzte
+# kompatible Reihe sauber installieren (ersetzt polars + polars-runtime-32).
+# pip-meckert ggf. über die wetterdienst-Pin (>=1.43), läuft aber: DWD-Pfade
+# nutzen stabiles DataFrame-Core-API. Smoke-Test unten beweist den Import.
 if ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
-  echo "CPU ohne AVX2 erkannt – installiere kompatiblen Polars-Build ..."
-  "$VENV/bin/pip" install --force-reinstall --no-deps "polars-rtcompat>=1.43,<2" \
-    || "$VENV/bin/pip" install --force-reinstall --no-deps "polars-lts-cpu>=1.43,<2"
+  echo "CPU ohne AVX2 erkannt – installiere kompatiblen Polars-Build (lts-cpu 1.33.x) ..."
+  "$VENV/bin/pip" uninstall -y polars polars-runtime-32
+  "$VENV/bin/pip" install "polars-lts-cpu==1.33.1"
 fi
 
 "$VENV/bin/python" -c "import wetterdienst; print('wetterdienst', wetterdienst.__version__)"
