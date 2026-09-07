@@ -67,12 +67,8 @@ fi
 
 [[ $EUID -eq 0 ]] || fail "Bitte als root auf dem Proxmox-Host ausführen."
 command -v pct >/dev/null 2>&1 || fail "'pct' nicht gefunden – kein Proxmox-Host?"
-if command -v wget >/dev/null 2>&1; then
-  DL="wget -qO"
-elif command -v curl >/dev/null 2>&1; then
-  DL="curl -fsSL -o"
-else
-  fail "Weder wget noch curl gefunden."
+if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1 && ! command -v git >/dev/null 2>&1; then
+  fail "Weder wget, curl noch git gefunden – mindestens eines wird zum Laden der Quellen benötigt."
 fi
 
 echo -e "${GREEN}"
@@ -88,12 +84,49 @@ echo -e "${NC}"
 fetch_sources() {
   info "Lade Quellen ($REPO@$BRANCH) nach $SRC_DIR ..."
   rm -rf "$SRC_DIR" && mkdir -p "$SRC_DIR"
-  $DL "$SRC_DIR/repo.tar.gz" "https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz" \
-    || fail "Download fehlgeschlagen (Netzwerk/GitHub erreichbar?)"
-  tar -xzf "$SRC_DIR/repo.tar.gz" -C "$SRC_DIR" --strip-components=1
-  [[ -f "$SRC_DIR/setup.sh" && -f "$SRC_DIR/create-lxc.sh" ]] \
-    || fail "Archiv unvollständig (setup.sh/create-lxc.sh fehlt)."
-  ok "Quellen bereit."
+  local attempt=0
+  while [[ $attempt -lt 3 ]]; do
+    attempt=$((attempt + 1))
+    if try_tarball || try_git; then
+      ok "Quellen bereit."
+      return 0
+    fi
+    if [[ $attempt -lt 3 ]]; then
+      warn "Versuch $attempt/3 fehlgeschlagen – warte 5s ..."
+      sleep 5
+    fi
+  done
+  fail "Download fehlgeschlagen. Prüfen: Host-Internet (curl -sI https://github.com), Proxy-Env (env | grep -i proxy), Platte (df -h /tmp)."
+}
+
+# Weg 1: Tarball (schnell, kein git nötig) – mit Integritätsprüfung, damit
+# keine HTML-Fehlerseite (Proxy!) als Repo entpackt wird.
+try_tarball() {
+  local url="https://github.com/${REPO}/archive/refs/heads/${BRANCH}.tar.gz"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --retry 2 --max-time 180 -o "$SRC_DIR/repo.tar.gz" "$url" 2>"$SRC_DIR/dl.log" || return 1
+  else
+    wget -O "$SRC_DIR/repo.tar.gz" "$url" -T 180 -t 2 2>"$SRC_DIR/dl.log" || return 1
+  fi
+  if ! tar -tzf "$SRC_DIR/repo.tar.gz" >/dev/null 2>&1; then
+    warn "Tarball defekt (evtl. Proxy-Fehlerseite). Log-Auszug:"
+    head -5 "$SRC_DIR/dl.log" || true
+    return 1
+  fi
+  tar -xzf "$SRC_DIR/repo.tar.gz" -C "$SRC_DIR" --strip-components=1 || return 1
+  [[ -f "$SRC_DIR/setup.sh" && -f "$SRC_DIR/create-lxc.sh" ]] || return 1
+  return 0
+}
+
+# Weg 2: flacher Git-Klon (Fallback, umgeht Tarball-Endpunkt)
+try_git() {
+  command -v git >/dev/null 2>&1 || return 1
+  rm -rf "$SRC_DIR/git"
+  git clone --depth 1 --branch "$BRANCH" "https://github.com/${REPO}.git" "$SRC_DIR/git" 2>"$SRC_DIR/dl.log" || return 1
+  cp -a "$SRC_DIR/git/." "$SRC_DIR/" || return 1
+  rm -rf "$SRC_DIR/git" "$SRC_DIR/.git" "$SRC_DIR/repo.tar.gz"
+  [[ -f "$SRC_DIR/setup.sh" && -f "$SRC_DIR/create-lxc.sh" ]] || return 1
+  return 0
 }
 
 container_ip() {
