@@ -133,6 +133,40 @@ def _cache_put(table: str, key: str, payload: Any) -> None:
 
 
 # ------------------------------------------------------- wetterdienst-Helfer
+# Gültige (resolution, dataset)-Kombinationen ändern sich je
+# wetterdienst-Version (z.B. "temperature_air" vs. "air_temperature").
+# climate_summary (kl) gibt es NUR für daily/monthly/annual – nie hourly.
+# Darum: Kandidatenketten, erster gültiger gewinnt, sonst klare 502-Meldung.
+_STATION_CANDIDATES = [
+    [("daily", "climate_summary")],
+    [("monthly", "climate_summary")],
+]
+_HOURLY_CANDIDATES = [
+    [("hourly", "temperature_air"), ("hourly", "wind")],
+    [("hourly", "temperature_air")],
+    [("hourly", "air_temperature")],
+    [("daily", "climate_summary")],  # Notnagel: Tageswerte statt Stundenwerte
+]
+_MOSMIX_CANDIDATES = [
+    [("hourly", "large_scale")],
+    [("hourly", "small_scale")],
+]
+
+
+def _resolve_observation_request(candidates: list[list[tuple]], **kwargs):  # type: ignore
+    """Ersten gültigen DwdObservationRequest aus der Kandidatenkette bauen."""
+    from wetterdienst.provider.dwd.observation import DwdObservationRequest
+
+    last_exc: Exception | None = None
+    for params in candidates:
+        try:
+            return DwdObservationRequest(parameters=params, **kwargs)
+        except Exception as exc:  # ungültige Kombi -> nächsten Kandidaten
+            last_exc = exc
+            log.info("parameter set %s rejected: %s", params, exc)
+    raise HTTPException(
+        502, f"keine gültige Parameterkombination (zuletzt: {last_exc})"
+    ) from last_exc
 def _to_records(df: Any, limit: int = 200) -> list[dict]:
     """Polars- oder Pandas-DataFrame -> Liste von Dicts ( begrenzt )."""
     if df is None:
@@ -155,12 +189,8 @@ def _to_records(df: Any, limit: int = 200) -> list[dict]:
 
 
 def _nearest_stations(lat: float, lon: float, count: int = 5) -> list[dict]:
-    """Naechste DWD-Beobachtungsstationen (hourly, climate_summary)."""
-    from wetterdienst.provider.dwd.observation import DwdObservationRequest
-
-    req = DwdObservationRequest(
-        parameters=[("hourly", "climate_summary")],
-    )
+    """Nächste DWD-Stationen (über daily-Klimastationen, dichtes Netz)."""
+    req = _resolve_observation_request(_STATION_CANDIDATES)
     stations_df = req.filter_by_distance(latlon=(lat, lon), distance=50, unit="km").df
     if stations_df is None or len(stations_df) == 0:
         return []
@@ -174,28 +204,31 @@ def _nearest_stations(lat: float, lon: float, count: int = 5) -> list[dict]:
 
 
 def _observation_values(station_id: str, days_back: int = 2) -> list[dict]:
-    from wetterdienst.provider.dwd.observation import DwdObservationRequest
-
     end = dt.date.today()
     start = end - dt.timedelta(days=days_back)
-    req = DwdObservationRequest(
-        parameters=[("hourly", "climate_summary")],
-        start_date=str(start),
-        end_date=str(end),
+    req = _resolve_observation_request(
+        _HOURLY_CANDIDATES, start_date=str(start), end_date=str(end)
     ).filter_by_station_id(station_id=(station_id,))
     return _to_records(req.values.all().df, limit=200)
 
 
 def _mosmix_forecast(station_id: str) -> list[dict]:
-    """MOSMIX-Vorhersage fuer eine Stations-ID."""
+    """MOSMIX-Vorhersage fuer eine Stations-ID (large_scale, Fallback small_scale)."""
     try:
         from wetterdienst.provider.dwd.mosmix import DwdMosmixRequest  # type: ignore
     except Exception as exc:
         return [{"_note": f"MOSMIX-Modul nicht verfuegbar: {exc}"}]
-    req = DwdMosmixRequest(parameters=[("hourly", "large_scale")]).filter_by_station_id(
-        station_id=(station_id,)
-    )
-    return _to_records(req.values.all().df, limit=200)
+    last_exc: Exception | None = None
+    for params in _MOSMIX_CANDIDATES:
+        try:
+            req = DwdMosmixRequest(parameters=params).filter_by_station_id(
+                station_id=(station_id,)
+            )
+            return _to_records(req.values.all().df, limit=200)
+        except Exception as exc:
+            last_exc = exc
+            log.info("mosmix parameter set %s rejected: %s", params, exc)
+    return [{"_note": f"MOSMIX-Parameter abgelehnt: {last_exc}"}]
 
 
 # ----------------------------------------------------------------- Routen
@@ -259,7 +292,7 @@ def current(
     lat: float = Query(..., ge=-90, le=90),
     lon: float = Query(..., ge=-180, le=180),
 ) -> JSONResponse:
-    """Aktuellste Messwerte der naechsten Station (hourly climate_summary)."""
+    """Aktuellste Messwerte der naechsten Station (hourly-Datensätze, mit Fallback)."""
     key = f"current:{round(lat,3)}:{round(lon,3)}"
     if (hit := _cache_get("weather_cache", key)) is not None:
         return JSONResponse({"source": "cache", **hit})
@@ -316,12 +349,11 @@ def history(
     if (hit := _cache_get("weather_cache", key)) is not None:
         return JSONResponse({"source": "cache", **hit})
     try:
-        from wetterdienst.provider.dwd.observation import DwdObservationRequest
-
-        req = DwdObservationRequest(
-            parameters=[(resolution, "climate_summary")],
-            start_date=start_date,
-            end_date=end_date,
+        candidates = (
+            [[("daily", "climate_summary")]] if resolution == "daily" else _HOURLY_CANDIDATES
+        )
+        req = _resolve_observation_request(
+            candidates, start_date=start_date, end_date=end_date
         ).filter_by_station_id(station_id=(station_id,))
         values = _to_records(req.values.all().df, limit=2000)
         payload = {
