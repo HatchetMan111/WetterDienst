@@ -40,7 +40,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-load_dotenv("/opt/weather-api/.env")
+load_dotenv("/etc/weather-api.env")
 load_dotenv(".env")
 
 log = logging.getLogger("weather-api")

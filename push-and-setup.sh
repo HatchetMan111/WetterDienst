@@ -17,8 +17,10 @@ pct push "$CTID" "$DIR/systemd/wetterdienst-restapi.service" /etc/systemd/system
 pct push "$CTID" "$DIR/systemd/weather-api.service" /etc/systemd/system/weather-api.service
 pct push "$CTID" "$DIR/systemd/weather-warmup.service" /etc/systemd/system/weather-warmup.service
 pct push "$CTID" "$DIR/systemd/weather-warmup.timer" /etc/systemd/system/weather-warmup.timer
-if [[ -f "$DIR/.env" ]]; then
-  pct push "$CTID" "$DIR/.env" /opt/weather-api/.env
+if [[ -f "$DIR/weather-api.env" ]]; then
+  pct push "$CTID" "$DIR/weather-api.env" /etc/weather-api.env
+elif [[ -f "$DIR/.env" ]]; then
+  pct push "$CTID" "$DIR/.env" /etc/weather-api.env
 fi
 pct exec "$CTID" -- env \
   "WETTERDIENST_VERSION=${WETTERDIENST_VERSION:-0.136.0}" \

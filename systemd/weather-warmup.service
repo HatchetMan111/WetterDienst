@@ -6,5 +6,6 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=wetterdienst
-EnvironmentFile=-/opt/weather-api/.env
-ExecStart=/opt/wetterdienst-venv/bin/python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=20).read().decode()[:300])"
+Environment=APP_PORT=8000
+EnvironmentFile=-/etc/weather-api.env
+ExecStart=/bin/sh -c "exec /opt/wetterdienst-venv/bin/python -c \"import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:$APP_PORT/health', timeout=20).read().decode()[:300])\""

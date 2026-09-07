@@ -102,7 +102,7 @@ Backfill per CLI (im LXC, RAM-schonend in Jahres-Chunks):
 │   └── static/archive.html   # HTML-Auswertung (Vanilla-JS, kein Framework)
 ├── systemd/                  # Units: native API :3000, eigene API :8000, Cache-Warmup
 ├── caddy/Caddyfile.example   # optionaler Reverse Proxy
-└── .env.example
+└── weather-api.env.example
 ```
 
 ## Ressourcen (Standard)
@@ -117,7 +117,7 @@ CT 120 `wetterdienst`, Debian 13, unprivileged, 2 vCPU, 2048 MB RAM, 512 MB Swap
 - Upstream-Hinweis: wetterdienst ist pre-1.0 – Version pinnen, Updates bewusst einspielen
 - Schweres Radar (wradlib/xradar) ist absichtlich default-aus, zuschaltbar via `WITH_RADAR_EXTRA=1`
 - Alte CPU ohne AVX2 (z.B. ältere Xeons): wird automatisch erkannt, polars-lts-cpu 1.33.x installiert (letzte Reihe für alte CPUs)
-- Ports via `/opt/weather-api/.env` änderbar (`APP_PORT`, `WD_LISTEN`); Updates starten Services automatisch neu
+- Ports via `/etc/weather-api.env` änderbar (`APP_PORT`, `WD_LISTEN`); Updates starten Services automatisch neu
 
 ## Lizenz
 

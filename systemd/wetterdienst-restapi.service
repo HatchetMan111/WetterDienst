@@ -8,7 +8,7 @@ Type=simple
 User=wetterdienst
 Environment=WETTERDIENST_CACHE_DIR=/var/cache/wetterdienst
 Environment=WD_LISTEN=0.0.0.0:3000
-EnvironmentFile=-/opt/weather-api/.env
+EnvironmentFile=-/etc/weather-api.env
 ExecStart=/bin/sh -c 'exec /opt/wetterdienst-venv/bin/wetterdienst restapi --listen $WD_LISTEN'
 Restart=on-failure
 RestartSec=5

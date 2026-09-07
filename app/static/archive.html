@@ -69,6 +69,10 @@ th:first-child,td:first-child{text-align:left}
 thead th{color:var(--on-surface-variant);font-weight:600}
 canvas{width:100%;height:280px;background:var(--surface-container-high);border-radius:var(--radius-s)}
 .muted{color:var(--on-surface-variant);font-size:.9rem}
+.steps{list-style:none;display:flex;gap:8px;padding:0;margin:6px 0 4px;flex-wrap:wrap}
+.steps li{flex:1;min-width:120px;text-align:center;font-size:.85rem;padding:8px 6px;border-radius:999px;border:1px solid var(--outline);background:var(--surface-container);color:var(--on-surface-variant)}
+.steps li.active{background:var(--primary);color:var(--on-primary);border-color:var(--primary);font-weight:700}
+.steps li.done{border-color:var(--primary);color:var(--primary);font-weight:600}
 button:disabled{opacity:.45;cursor:wait}
 .progress{height:10px;background:var(--surface-container-high);border-radius:999px;overflow:hidden;margin-top:8px;display:none}
 .progress.on{display:block}
@@ -87,6 +91,13 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
     <a class="chipbtn" href="/docs">API</a>
   </nav>
 </div>
+
+<ol class="steps" aria-label="Ablauf in vier Schritten">
+  <li id="st1" class="active">1 · PLZ eingeben</li>
+  <li id="st2">2 · Station wählen</li>
+  <li id="st3">3 · Zeitraum laden</li>
+  <li id="st4">4 · Auswertung lesen</li>
+</ol>
 
 <div class="hero" id="hero">
   <div class="place" id="heroPlace">–</div>
@@ -136,6 +147,10 @@ footer{margin-top:26px;font-size:.8rem;color:var(--on-surface-variant);text-alig
 <div class="card">
   <h2>Jahresmittel Temperatur</h2>
   <div id="statsSummary" class="muted" style="margin-bottom:10px"></div>
+  <div id="emptyCta" style="display:none;margin-bottom:10px">
+    <span class="muted">Noch keine Daten im Archiv – lege direkt los: </span>
+    <button class="primary" onclick="setRange(10)">Letzte 10 Jahre laden</button>
+  </div>
   <canvas id="chart" width="900" height="280" role="img" aria-label="Liniendiagramm Jahresmitteltemperatur mit Klimanormal"></canvas>
 </div>
 
@@ -198,8 +213,16 @@ function fmtVal(p,v){
   return v+' '+unitOf(p);
 }
 // Ladebalken: determiniert (Prozent) oder pulsierend (unbekannte Dauer)
-function setProgress(pct,label){
-  const pr=document.getElementById('prog'),bar=document.getElementById('bar');
+// Schritt-Anzeige 1–4 (PLZ → Station → Zeitraum → Auswertung)
+function setStep(n){
+  for(let i=1;i<=4;i++){
+    const el=document.getElementById('st'+i);
+    if(!el)continue;
+    el.classList.toggle('active',i===n);
+    el.classList.toggle('done',i<n);
+  }
+}
+function setProgress(pct,label){  const pr=document.getElementById('prog'),bar=document.getElementById('bar');
   pr.classList.add('on');pr.classList.remove('busy');
   const v=Math.max(0,Math.min(100,Math.round(pct)));
   bar.style.width=v+'%';pr.setAttribute('aria-valuenow',v);
@@ -262,6 +285,7 @@ async function lookup(preselect){
     shareURL();
     sel.onchange=()=>{shareURL();updateHeroFromSelect();loadStats();};
     updateHeroFromSelect();
+    setStep(2);
     const sc=selectedStationCoords(d.geo);
     loadCurrent(sc.lat,sc.lon,d.geo.display_name);
     loadStats();
@@ -352,7 +376,7 @@ async function loadHistory(){
   const to=document.getElementById('to').value||new Date().toISOString().slice(0,10);
   const y0=parseInt(from.slice(0,4)),cy=parseInt(new Date().toISOString().slice(0,4));
   const y1=Math.min(parseInt(to.slice(0,4)),cy);
-  setBusy(true);
+  setBusy(true);setStep(3);
   try{
     // 1) Archivstand holen (schnell, lokal) – volle Jahre (>=360 Tage) überspringen
     let have={};
@@ -402,9 +426,13 @@ async function loadStats(){
       msg('Noch nichts im Archiv für Station '+sid+' – Zeitraum oben wählen (z.B. „10 Jahre“), der Rest lädt von allein.');
       document.querySelector('#tbl tbody').innerHTML='';
       document.getElementById('statsSummary').textContent='';
+      document.getElementById('emptyCta').style.display='block';
+      setStep(3);
       drawTemp([],null);drawPrecip([]);drawKenn([]);
       return;
     }
+    document.getElementById('emptyCta').style.display='none';
+    setStep(4);
     msg('Archiv: '+d.archived_rows+' Messwerte, '+d.archived_from+'…'+d.archived_to+'.');
     const norm=lastNormal&&lastNormal.t_mean!=null?lastNormal.t_mean:null;
     // Klartext-Summary: Normal + neuestes volles Jahr + Heizgradtage
@@ -550,6 +578,8 @@ function drawKenn(yearly){
     if(p.get('station'))station=p.get('station');
   }catch(e){}
   document.getElementById('plz').value=plz;
+  document.getElementById('plz').addEventListener('keydown',e=>{if(e.key==='Enter')lookup();});
+  setStep(1);
   lookup(station);
 })();
 </script>

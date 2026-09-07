@@ -77,10 +77,15 @@ fi
 echo "[4/7] Berechtigungen + .env ..."
 chown -R wetterdienst:wetterdienst "$APP_DIR"
 chmod 644 "$APP_DIR"/weather_api.py 2>/dev/null || true
-# Effektive Ports in .env festhalten (Units lesen sie via EnvironmentFile).
-# Vorhandene .env wird NICHT überschrieben (manuelle Anpassungen bleiben).
-if [[ ! -f "$APP_DIR/.env" ]]; then
-  cat >"$APP_DIR/.env" <<EOF
+# Effektive Ports in /etc/weather-api.env festhalten (Units lesen sie via
+# EnvironmentFile). WICHTIG: NICHT /opt/weather-api/.env – wetterdienst liest
+# jede .env im Arbeitsverzeichnis mit strengem Settings (extra=forbid) und
+# würde unsere WEATHER_*/APP_*/WD_*-Variablen ablehnen (502-Fehler).
+# Altlast entfernen (heilt bestehende Installationen beim Update).
+rm -f "$APP_DIR/.env"
+# Vorhandene Datei wird NICHT überschrieben (manuelle Anpassungen bleiben).
+if [[ ! -f /etc/weather-api.env ]]; then
+  cat >/etc/weather-api.env <<EOF
 WEATHER_DATA_DIR=$DATA_DIR
 WEATHER_DUCKDB=$DATA_DIR/weather.duckdb
 WEATHER_CACHE_TTL_MIN=15
@@ -88,8 +93,7 @@ WETTERDIENST_CACHE_DIR=/var/cache/wetterdienst
 APP_PORT=$APP_PORT
 WD_LISTEN=$RESTAPI_LISTEN
 EOF
-  chown wetterdienst:wetterdienst "$APP_DIR/.env"
-  chmod 600 "$APP_DIR/.env"
+  chmod 644 /etc/weather-api.env
 fi
 
 echo "[5/7] systemd-Services aktivieren (Restart nimmt Updates mit) ..."
