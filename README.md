@@ -81,8 +81,10 @@ Danach:
 | `GET` | `/weather/warnings?lat&lon` | Wetterwarnungen |
 | `GET` | `/archive/lookup?plz=97980` | PLZ → Ort + nächste Stationen |
 | `GET` | `/archive/history?station_id&start_date&end_date` | Historie laden + archivieren |
-| `GET` | `/archive/stats?station_id` | Jahres-/Monats-Auswertung aus dem Archiv |
-| `GET` | `/archiv` | HTML-Auswertung (PLZ-Suche, Kurve, Tabelle) |
+| `GET` | `/archive/stats?station_id` | Jahres-/Monats-Auswertung, Klimanormal, Parameter-Inventar |
+| `GET` | `/archive/monthly?station_id&year=2024` | Detail-Monate eines Jahres |
+| `GET` | `/archive/records?station_id` | Allzeit-Rekorde mit Datum |
+| `GET` | `/archiv` | HTML-Auswertung (PLZ-Suche, Kurven, Tabellen, Monatsansicht) |
 
 Backfill per CLI (im LXC, RAM-schonend in Jahres-Chunks):
 

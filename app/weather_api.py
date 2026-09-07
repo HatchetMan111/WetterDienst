@@ -263,6 +263,7 @@ def root() -> dict:
             "/archive/lookup?plz",
             "/archive/history?station_id&start_date&end_date",
             "/archive/stats?station_id",
+            "/archive/monthly?station_id&year",
             "/archive/records?station_id",
             "/archiv",
         ],
@@ -689,6 +690,39 @@ def archive_stats(station_id: str = Query(..., min_length=3)) -> JSONResponse:
             "yearly": [dict(zip(cols, r)) for r in yearly],
             "monthly_recent": [dict(zip(mcols, r)) for r in monthly],
         }
+    )
+
+
+@app.get("/archive/monthly")
+def archive_monthly(
+    station_id: str = Query(..., min_length=3),
+    year: str = Query(..., pattern=r"^\d{4}$", description="Jahr, z.B. 2024"),
+) -> JSONResponse:
+    """Detail-Monatsansicht eines Jahres: je Monat Mittel-/Max-/Min-Temperatur,
+    Extreme, Niederschlagssumme, Kenntage und Heizgradtage (Basis 15 °C)."""
+    con = _db()
+    rows = con.execute(
+        """SELECT strftime(date,'%m') AS m,
+             AVG(CASE WHEN parameter='temperature_air_mean_2m' THEN value END) AS t_mean,
+             AVG(CASE WHEN parameter='temperature_air_max_2m' THEN value END) AS t_max_mean,
+             AVG(CASE WHEN parameter='temperature_air_min_2m' THEN value END) AS t_min_mean,
+             MAX(CASE WHEN parameter='temperature_air_max_2m' THEN value END) AS t_max_abs,
+             MIN(CASE WHEN parameter='temperature_air_min_2m' THEN value END) AS t_min_abs,
+             SUM(CASE WHEN parameter='precipitation_height' THEN value ELSE 0 END) AS precip_sum,
+             SUM(CASE WHEN parameter='temperature_air_max_2m' AND value>=30 THEN 1 ELSE 0 END) AS hot_days,
+             SUM(CASE WHEN parameter='temperature_air_max_2m' AND value>=25 THEN 1 ELSE 0 END) AS summer_days,
+             SUM(CASE WHEN parameter='temperature_air_min_2m' AND value<0 THEN 1 ELSE 0 END) AS frost_days,
+             SUM(CASE WHEN parameter='temperature_air_max_2m' AND value<0 THEN 1 ELSE 0 END) AS ice_days,
+             SUM(CASE WHEN parameter='temperature_air_mean_2m' AND value<15 THEN (15-value) ELSE 0 END) AS heating_degree_days,
+             COUNT(DISTINCT date) AS days
+           FROM dwd_daily WHERE station_id=? AND strftime(date,'%Y')=?
+           GROUP BY 1 ORDER BY 1""",
+        [station_id, year],
+    ).fetchall()
+    cols = [d[0] for d in con.description]
+    con.close()
+    return JSONResponse(
+        {"station_id": station_id, "year": year, "months": [dict(zip(cols, r)) for r in rows]}
     )
 
 
