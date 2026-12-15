@@ -65,7 +65,9 @@ fi
 # kompatible Reihe sauber installieren (ersetzt polars + polars-runtime-32).
 # pip-meckert ggf. über die wetterdienst-Pin (>=1.43), läuft aber: DWD-Pfade
 # nutzen stabiles DataFrame-Core-API. Smoke-Test unten beweist den Import.
-if ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+# Nur x86: auf ARM gibt es kein avx2-Flag in /proc/cpuinfo (Features- statt
+# Flags-Zeile) – dort wäre der lts-cpu-Downgrade falsch.
+if [[ "$(uname -m)" == "x86_64" || "$(uname -m)" == "amd64" ]] && ! grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
   echo "CPU ohne AVX2 erkannt – installiere kompatiblen Polars-Build (lts-cpu 1.33.x) ..."
   "$VENV/bin/pip" uninstall -y polars polars-runtime-32
   "$VENV/bin/pip" install "polars-lts-cpu==1.33.1"

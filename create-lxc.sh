@@ -60,23 +60,50 @@ if pct status "$CTID" &>/dev/null; then
   fi
 fi
 
-# Template auflösen: neuestes debian-13-standard aus den verfügbaren Templates
+# Template auflösen: neuestes debian-13-standard der HOST-Architektur.
+# ACHTUNG: 'pveam available' listet BEIDE Architekturen (amd64 + arm64) –
+# ungefiltert gewinnt per 'sort -V | tail -1' immer arm64 (sortiert hinter
+# amd64) und der Container startet auf einem x86_64-Host nicht
+# ("sync_wait: 34 ... Failed to spawn"). Daher strikt nach Host-Arch filtern.
+case "$(uname -m)" in
+  x86_64|amd64)   HOST_TEMPLATE_ARCH="amd64" ;;
+  aarch64|arm64)  HOST_TEMPLATE_ARCH="arm64" ;;
+  armv7*|armv6*)  HOST_TEMPLATE_ARCH="armhf" ;;
+  *)              HOST_TEMPLATE_ARCH="" ;;
+esac
 pveam update >/dev/null 2>&1 || true
 if [[ -z "$TEMPLATE" ]]; then
-  CANDIDATE="$(pveam available --section system 2>/dev/null | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1 || true)"
+  if [[ -z "$HOST_TEMPLATE_ARCH" ]]; then
+    echo "FEHLER: Host-Architektur '$(uname -m)' nicht zugeordnet – kein automatisches Template möglich." >&2
+    echo "Bitte TEMPLATE explizit setzen, z.B.: TEMPLATE=local:vztmpl/debian-13-standard_13.x-x_<arch>.tar.zst bash create-lxc.sh" >&2
+    exit 1
+  fi
+  CANDIDATE="$(pveam available --section system 2>/dev/null | grep -o "debian-13-standard_[^ ]*_${HOST_TEMPLATE_ARCH}\.tar\.zst" | sort -V | tail -1 || true)"
   if [[ -z "$CANDIDATE" ]]; then
     # Fallback: bereits heruntergeladene Templates prüfen
-    CANDIDATE="$(pveam list local 2>/dev/null | grep -o 'debian-13-standard_[^ ]*\.tar\.zst' | sort -V | tail -1 || true)"
+    CANDIDATE="$(pveam list local 2>/dev/null | grep -o "debian-13-standard_[^ ]*_${HOST_TEMPLATE_ARCH}\.tar\.zst" | sort -V | tail -1 || true)"
   fi
   if [[ -z "$CANDIDATE" ]]; then
-    echo "FEHLER: kein debian-13-standard Template gefunden." >&2
+    echo "FEHLER: kein debian-13-standard Template für ${HOST_TEMPLATE_ARCH} (Host: $(uname -m)) gefunden." >&2
     echo "Entweder 'pveam update && pveam available --section system | grep debian' prüfen" >&2
-    echo "oder per Env setzen: TEMPLATE=local:vztmpl/debian-13-standard_13.x-x_amd64.tar.zst" >&2
+    echo "oder per Env setzen: TEMPLATE=local:vztmpl/debian-13-standard_13.x-x_${HOST_TEMPLATE_ARCH}.tar.zst" >&2
     exit 1
   fi
   TEMPLATE="local:vztmpl/${CANDIDATE}"
+  echo "Host-Architektur: $(uname -m) → Template: ${CANDIDATE}"
 fi
 TEMPLATE_FILE="${TEMPLATE##*:}"
+# Architektur eines explizit gesetzten Templates gegen den Host prüfen –
+# lieber hier klar abbrechen als kryptisch beim Container-Start (s.o.).
+if [[ -n "$HOST_TEMPLATE_ARCH" && "$TEMPLATE_FILE" =~ _([A-Za-z0-9]+)\.tar\.(zst|gz|xz)$ ]]; then
+  TEMPLATE_ARCH="${BASH_REMATCH[1]}"
+  if [[ "$TEMPLATE_ARCH" != "$HOST_TEMPLATE_ARCH" ]]; then
+    echo "FEHLER: Template-Architektur '${TEMPLATE_ARCH}' passt nicht zum Host ($(uname -m) → ${HOST_TEMPLATE_ARCH})." >&2
+    echo "Ein ${TEMPLATE_ARCH}-Container auf diesem Host startet nicht ('Failed to spawn container')." >&2
+    echo "Passendes Template wählen, z.B.: TEMPLATE=local:vztmpl/debian-13-standard_13.x-x_${HOST_TEMPLATE_ARCH}.tar.zst" >&2
+    exit 1
+  fi
+fi
 
 if ! pveam list local 2>/dev/null | grep -q "$TEMPLATE_FILE"; then
   echo "Lade Template $TEMPLATE_FILE ..."
@@ -119,7 +146,7 @@ else
 fi
 
 echo "Erstelle CT $CTID ($CT_HOSTNAME) auf $STORAGE ..."
-pct create "$CTID" "$TEMPLATE" \
+if ! pct create "$CTID" "$TEMPLATE" \
   --hostname "$CT_HOSTNAME" \
   --cores "$CORES" \
   --memory "$MEMORY" \
@@ -130,7 +157,18 @@ pct create "$CTID" "$TEMPLATE" \
   --unprivileged "$UNPRIVILEGED" \
   --onboot "$AUTOSTART" \
   --start 1 \
-  --features nesting=1
+  --features nesting=1; then
+  # Halben Container nicht liegen lassen (blockiert die ID, verwirrt --update).
+  echo "FEHLER: 'pct create' für CT $CTID ist fehlgeschlagen (Details oben)." >&2
+  echo "Räume den halb erstellten Container wieder weg ..." >&2
+  pct stop "$CTID" >/dev/null 2>&1 || true
+  if pct destroy "$CTID" --purge >/dev/null 2>&1; then
+    echo "CT $CTID entfernt – Ursache beheben und Installer einfach erneut starten." >&2
+  else
+    echo "Automatische Bereinigung fehlgeschlagen – bitte manuell: pct destroy $CTID --purge" >&2
+  fi
+  exit 1
+fi
 
 if [[ -n "$SSH_PUBKEY" && -f "$SSH_PUBKEY" ]]; then
   pct exec "$CTID" -- mkdir -p /root/.ssh

@@ -54,6 +54,33 @@ pct stop <ID> && ping <CT-IP>          # antwortet etwas? -> IP-Konflikt
 Häufigste Ursachen: falsches Gateway, aktive Proxmox-Firewall, doppelte IP.
 Nach dem Fix **kein** Neuaufbau nötig: `bash /tmp/wd-install.sh --update <ID>`.
 
+## `Failed to spawn container` direkt nach `pct create`?
+
+```
+sync_wait: 34 An error occurred in another process (expected sequence number 7)
+__lxc_start: … Failed to spawn container "112"
+```
+
+Ursache (alt, behoben): falsche Template-Architektur – `pveam available` listet
+**amd64 und arm64**, ungefiltert sortiert sich arm64 immer nach vorn und der
+Container startet nicht (arm64-Init auf x86_64-Host). Der Installer filtert
+jetzt strikt nach der Host-Architektur (`uname -m` → `amd64`/`arm64`) und bricht
+bei explizit gesetztem, nicht passendem `TEMPLATE=` vorab mit klarer Meldung ab:
+
+```bash
+# passendes Template manuell wählen (Architektur = Host-Architektur!)
+TEMPLATE=local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst bash /tmp/wd-install.sh
+```
+
+Bleibt von einem fehlgeschlagenen Lauf ein halb erstellter Container zurück
+(neuere Installer räumen ihn selbst weg), erst zerstören, dann neu starten –
+`--update` geht auf einem nie gestarteten Container nicht:
+
+```bash
+pct destroy <ID> --purge
+bash -c "$(wget -qLO - https://github.com/HatchetMan111/WetterDienst/raw/main/install.sh)"
+```
+
 ## Manuell (Proxmox-Host als root)
 
 ```bash
